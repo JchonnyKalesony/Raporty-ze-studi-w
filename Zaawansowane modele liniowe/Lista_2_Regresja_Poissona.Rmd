@@ -1,0 +1,410 @@
+---
+title: "Lista 2 – Regresja Poissona"
+subtitle: "Zaawansowane Modele Liniowe"
+author: "Maximilian Rudnik"
+date: "`r Sys.Date()`"
+output: 
+  pdf_document:
+    toc: TRUE
+    toc_depth: 3
+    number_sections: TRUE
+    latex_engine: xelatex
+    keep_tex: false
+header-includes:
+   - \usepackage{polski}
+   - \usepackage{amsmath}
+   - \usepackage{amssymb}
+   - \usepackage{booktabs}
+   - \usepackage{caption}
+   - \usepackage{float}
+   - \floatplacement{figure}{htbp}
+   - \usepackage{graphicx}
+   - \captionsetup[figure]{labelfont=bf}
+   - \captionsetup[table]{labelfont=bf}
+   - \usepackage{needspace}
+   - \raggedbottom
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo    = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.width = 7,
+  fig.height = 5
+)
+```
+
+```{r biblioteki}
+library(stats)
+library(ggplot2)
+library(MASS)
+library(knitr)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+library(car)
+```
+
+```{r wczytanie}
+sklep <- read.csv("C:/Users/MAX/Downloads/sklep")
+X <- sklep
+X <- X %>% rename(number_clients = no.klients)
+```
+
+# Wczytanie i opis danych
+
+Zbiór danych `sklep` zawiera informacje o liczbie klientów obsługiwanych w sklepie przez około 3 miesiące. Zmienne w zbiorze to:
+
+- **number\_clients** – liczba klientów obsłużonych w danej godzinie (wartości: 0, 1, 2, ...),
+- **day** – dzień tygodnia (poniedziałek–niedziela),
+- **hour** – godzina (8–23),
+- **events** – czy w danym dniu miało miejsce wydarzenie sportowe (0 – nie, 1 – tak).
+
+# Wstępna analiza danych
+
+## Boxploty zmiennej y w zależności od każdego predyktora
+
+```{r boxploty, fig.cap="Boxploty liczby klientów w zależności od godziny, dnia tygodnia oraz wydarzeń sportowych.", fig.height=8}
+p1 <- X %>%
+  mutate(hour = as.factor(hour)) %>%
+  ggplot(aes(x = hour, y = number_clients)) +
+  geom_boxplot(fill = "steelblue", alpha = 0.6) +
+  labs(title = "Liczba klientów wg godziny", x = "Godzina", y = "Liczba klientów") +
+  theme_minimal() + theme(plot.title = element_text(hjust = 0.5))
+
+p2 <- X %>%
+  mutate(day = factor(day, levels = c("Monday","Tuesday","Wednesday",
+                                       "Thursday","Friday","Saturday","Sunday"))) %>%
+  ggplot(aes(x = day, y = number_clients)) +
+  geom_boxplot(fill = "steelblue", alpha = 0.6) +
+  labs(title = "Liczba klientów wg dnia tygodnia", x = "Dzień", y = "Liczba klientów") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 30, hjust = 1), plot.title = element_text(hjust = 0.5))
+
+p3 <- X %>%
+  mutate(events = as.factor(events)) %>%
+  ggplot(aes(x = events, y = number_clients)) +
+  geom_boxplot(fill = "steelblue", alpha = 0.6) +
+  labs(title = "Liczba klientów wg wydarzenia sportowego",
+       x = "Wydarzenie sportowe (0 = nie, 1 = tak)", y = "Liczba klientów") +
+  theme_minimal() + theme(plot.title = element_text(hjust = 0.5))
+
+p1 / p2 / p3
+```
+
+\newpage
+
+Na podstawie boxplotów można zaobserwować:
+
+- **Godzina**: widoczny wzorzec w ciągu dnia – liczba klientów wzrasta w godzinach popołudniowych (16–19), a spada wieczorem i rano.
+- **Dzień tygodnia**: dni robocze (poniedziałek–piątek) wykazują większy rozrzut, podczas gdy weekend cechuje się bardziej jednostajnym ruchem klientów.
+- **Wydarzenie sportowe**: mediana i rozrzut wyglądają podobnie dla obu wartości zmiennej – sugeruje to, że wydarzenie sportowe nie różnicuje istotnie liczby klientów.
+
+\newpage
+
+## Wykresy punktowe z pakietu ggplot2
+
+```{r wykres4, fig.cap="Zależność liczby klientów od godziny z podziałem na dzień tygodnia (kolor) i wydarzenie sportowe (kształt)."}
+X %>%
+  mutate(events = as.factor(events)) %>%
+  ggplot(aes(x = hour, y = number_clients, color = day, shape = events)) +
+  geom_point(alpha = 0.7) +
+  labs(title = "Liczba klientów wg godziny, dnia i wydarzenia sportowego",
+       x = "Godzina", y = "Liczba klientów",
+       color = "Dzień", shape = "Wydarzenie") +
+  theme_minimal() + theme(plot.title = element_text(hjust = 0.5))
+```
+
+```{r wykres5, fig.cap="Zależność liczby klientów od godziny – podgrupy wg wydarzenia sportowego i dnia tygodnia.", fig.height=6}
+X %>%
+  mutate(events = as.factor(events),
+         day = factor(day, levels = c("Monday","Tuesday","Wednesday",
+                                       "Thursday","Friday","Saturday","Sunday"))) %>%
+  ggplot(aes(x = hour, y = number_clients)) +
+  geom_point(size = 1.2, color = "steelblue", alpha = 0.6) +
+  facet_grid(events ~ day) +
+  labs(title = "Podgrupy: wydarzenie sportowe x dzien tygodnia",
+       x = "Godzina", y = "Liczba klientów") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(size = 7), plot.title = element_text(hjust = 0.5))
+```
+
+```{r wykres67, fig.cap="Zależność liczby klientów od godziny w rozbiciu na dzień tygodnia.", fig.height=4}
+X %>%
+  mutate(day = factor(day, levels = c("Monday","Tuesday","Wednesday",
+                                       "Thursday","Friday","Saturday","Sunday"))) %>%
+  ggplot(aes(x = hour, y = number_clients, color = day)) +
+  geom_point(alpha = 0.5, size = 1.2) +
+  facet_grid(~day) +
+  labs(title = "Liczba klientów wg godziny i dnia tygodnia",
+       x = "Godzina", y = "Liczba klientów") +
+  theme_minimal() +
+  theme(legend.position = "none",
+        axis.text.x = element_text(size = 6),
+        strip.text = element_text(size = 7),
+        plot.title = element_text(hjust = 0.5))
+```
+
+\newpage
+
+**Obserwacje**: W godzinach 16--19 duży rozrzut wynika z różnic między dniami roboczymi (wyższa liczba klientów) a weekendem (niższa, bardziej równomierna). W weekendy ruch klientów jest stosunkowo jednostajny przez cały dzień. Widać potencjał pogrupowania dni na robocze/weekend oraz godzin w 4-godzinne bloki.
+
+\newpage
+
+# Model Poissona z pełną interakcją
+
+```{r model_pelny}
+model_poisson <- glm(
+  formula = number_clients ~ as.factor(hour) * as.factor(day) * as.factor(events),
+  data = X, family = "poisson"
+)
+
+model_poisson_2 <- glm(
+  formula = number_clients ~ as.factor(hour) * as.factor(day),
+  data = X, family = "poisson"
+)
+
+model_poisson_addytywny <- glm(
+  formula = number_clients ~ as.factor(hour) + as.factor(day),
+  data = X, family = "poisson"
+)
+
+ile_zmiennych <- length(coef(model_poisson))
+ile_zmiennych_bez_events <- length(coef(model_poisson_2))
+ile_od_events <- ile_zmiennych - ile_zmiennych_bez_events
+```
+
+Model pełny `number_clients ~ hour * day * events` (wszystkie zmienne jako faktory, z pełną interakcją trójkierunkową) zawiera **`r ile_zmiennych` parametrów**. Zmiennych zależnych od regresora `events` jest **`r ile_od_events`**.
+
+## Test istotności zmiennej `events`
+
+```{r anova_events}
+test_events <- anova(model_poisson_2, model_poisson, test = "Chisq")
+```
+
+Porównując model bez `events` (`model_poisson_2`) z modelem pełnym testem chi-kwadrat (test ilorazu wiarygodności):
+
+```{r anova_events_print}
+knitr::kable(
+  as.data.frame(test_events)[, c("Df","Deviance","Resid. Df","Resid. Dev","Pr(>Chi)")],
+  digits = 4,
+  caption = "Test ANOVA: model bez events vs. model pelny"
+)
+```
+
+Różnica dewiancji wynosi `r round(test_events$Deviance[2], 2)` przy `r test_events$Df[2]` stopniach swobody. Wartość p = `r round(test_events[["Pr(>Chi)"]][2], 4)` jest **duża**, więc **nie odrzucamy H0** -- modele nie różnią się istotnie. Zmienna `events` **nie jest istotna**.
+
+## Test istotności interakcji `hour x day`
+
+Aby sprawdzić, czy interakcja między godziną a dniem tygodnia jest istotna, porównujemy model addytywny (bez interakcji) z modelem zawierającym interakcję `hour * day`, bo wiemy że zmienna events nie jest statystycznie istotna:
+
+```{r anova_interakcja}
+test_interakcja <- anova(model_poisson_addytywny, model_poisson_2, test = "Chisq")
+
+knitr::kable(
+  as.data.frame(test_interakcja)[, c("Df","Deviance","Resid. Df","Resid. Dev","Pr(>Chi)")],
+  digits = 4,
+  caption = "Test ANOVA: model addytywny (hour + day) vs. model z interakcja (hour * day)"
+)
+```
+
+```{r interakcja_p, include=FALSE}
+p_interakcja <- test_interakcja[["Pr(>Chi)"]][2]
+```
+
+Różnica dewiancji wynosi `r round(test_interakcja$Deviance[2], 2)` przy `r test_interakcja$Df[2]` stopniach swobody. Wartość p = `r round(p_interakcja, 4)`.
+
+Wartość p < 0.0001 – odrzucamy H0. Interakcja między godziną a dniem tygodnia jest istotna statystycznie. Oznacza to, że profil liczby klientów w ciągu dnia różni się w zależności od dnia tygodnia (np. inny kształt w dni robocze, inny w weekendy).
+
+\newpage
+
+# Model uproszczony: dzień roboczy/weekend x bloki godzin
+
+```{r model_3}
+X <- X %>% mutate(
+  dzien_typ = case_when(
+    day %in% c("Monday","Tuesday","Wednesday","Thursday","Friday") ~ "working",
+    day %in% c("Saturday","Sunday") ~ "weekend"
+  ),
+  dzien_typ = as.factor(dzien_typ),
+  blok = case_when(
+    hour %in% 8:11 ~ "8-11",
+    hour %in% 12:15 ~ "12-15",
+    hour %in% 16:19 ~ "16-19",
+    hour %in% 20:23 ~ "20-23"
+  ),
+  blok = factor(blok, levels = c("12-15","16-19","20-23", "8-11")) # zmieniamy levele bo R bierze zawsze alfabetycznie pierwszy z góry jako poziom referencyjny, wiec teraz wezmie 12-15 jako referencje oraz weekend a czemu robi referencje?, bo nasze dane w kolumnach są typu factor, czyli dane kategoryczne
+)
+
+model_poisson_3 <- glm(
+  data = X,
+  formula = number_clients ~ dzien_typ * blok,
+  family = poisson
+)
+
+ile_zmiennych_3 <- length(coef(model_poisson_3))
+```
+
+Nowe zmienne:
+
+- **dzien\_typ**: `working` (pon.--pt.) lub `weekend` (sob.--nd.),
+- **blok**: godziny pogrupowane w bloki 4-godzinne: 8--11, 12--15, 16--19, 20--23.
+
+Model `number_clients ~ dzien_typ * blok` zawiera **`r ile_zmiennych_3` parametrów**.
+
+## Porównanie z modelem pełnym
+
+```{r anova_model3}
+test_3 <- anova(model_poisson_3, model_poisson, test = "Chisq")
+
+knitr::kable(
+  as.data.frame(test_3)[, c("Df","Deviance","Resid. Df","Resid. Dev","Pr(>Chi)")],
+  digits = 4,
+  caption = "Test ANOVA: model uproszczony vs. model pelny"
+)
+```
+
+Wartość p = `r round(test_3[["Pr(>Chi)"]][2], 4)` jest **duża** -- **nie odrzucamy H0**. Model uproszczony **nie różni się istotnie** od modelu pełnego, a przy znacznie mniejszej liczbie parametrów (`r ile_zmiennych_3` vs `r ile_zmiennych`) jest zdecydowanie bardziej oszczędny, w sensie ma mniej regresorów. Porównanie modelu pełnego (zawierającego wszystkie interakcje dwu- i trójkierunkowe) z modelem uproszczonym wskazuje tym samym, że pominięcie szczegółowych poziomów godzin, dni oraz interakcji ze zmienną `events` nie pogarsza istotnie dopasowania. Świadczy to o braku istotności tych interakcji.
+
+\newpage
+
+# Tabela predyktorów liniowych
+
+```{r tabela_eta}
+coefs <- coef(model_poisson_3)
+
+# Poziom referencyjny: weekend, blok 12-15
+b0        <- coefs["(Intercept)"]
+b_working <- coefs["dzien_typworking"]
+b_1619    <- coefs["blok16-19"]
+b_2023    <- coefs["blok20-23"]
+b_811     <- coefs["blok8-11"]
+b_w_1619  <- coefs["dzien_typworking:blok16-19"]
+b_w_2023  <- coefs["dzien_typworking:blok20-23"]
+b_w_811   <- coefs["dzien_typworking:blok8-11"]
+
+# Predyktory liniowe dla kazdej podgrupy
+eta_we_811  <- b0 + b_811
+eta_we_1215 <- b0
+eta_we_1619 <- b0 + b_1619
+eta_we_2023 <- b0 + b_2023
+eta_ro_811  <- b0 + b_811  + b_working + b_w_811
+eta_ro_1215 <- b0 + b_working
+eta_ro_1619 <- b0 + b_1619 + b_working + b_w_1619
+eta_ro_2023 <- b0 + b_2023 + b_working + b_w_2023
+
+# Srednie empiryczne
+srednie <- X %>%
+  group_by(dzien_typ, blok) %>%
+  summarise(mean_val = round(mean(number_clients), 2), .groups = "drop")
+
+# Formuly predyktora (jako tekst)
+f_we_811  <- "$\\hat\\beta_0 + \\hat\\beta_{8\\text{-}11}$"
+f_we_1215 <- "$\\hat\\beta_0$"
+f_we_1619 <- "$\\hat\\beta_0 + \\hat\\beta_{16\\text{-}19}$"
+f_we_2023 <- "$\\hat\\beta_0 + \\hat\\beta_{20\\text{-}23}$"
+f_ro_811  <- "$\\hat\\beta_0 + \\hat\\beta_{W} + \\hat\\beta_{8\\text{-}11} + \\hat\\beta_{W,8\\text{-}11}$"
+f_ro_1215 <- "$\\hat\\beta_0 + \\hat\\beta_{W}$"
+f_ro_1619 <- "$\\hat\\beta_0 + \\hat\\beta_{W} + \\hat\\beta_{16\\text{-}19} + \\hat\\beta_{W,16\\text{-}19}$"
+f_ro_2023 <- "$\\hat\\beta_0 + \\hat\\beta_{W} + \\hat\\beta_{20\\text{-}23} + \\hat\\beta_{W,20\\text{-}23}$"
+
+tabela <- data.frame(
+  Podgrupa = c(
+    "Roboczy 8-11", "Roboczy 12-15", "Roboczy 16-19", "Roboczy 20-23",
+    "Weekend 8-11", "Weekend 12-15", "Weekend 16-19", "Weekend 20-23"
+  ),
+  Srednia = c(
+    srednie %>% filter(dzien_typ=="working", blok=="8-11")  %>% pull(mean_val),
+    srednie %>% filter(dzien_typ=="working", blok=="12-15") %>% pull(mean_val),
+    srednie %>% filter(dzien_typ=="working", blok=="16-19") %>% pull(mean_val),
+    srednie %>% filter(dzien_typ=="working", blok=="20-23") %>% pull(mean_val),
+    srednie %>% filter(dzien_typ=="weekend", blok=="8-11")  %>% pull(mean_val),
+    srednie %>% filter(dzien_typ=="weekend", blok=="12-15") %>% pull(mean_val),
+    srednie %>% filter(dzien_typ=="weekend", blok=="16-19") %>% pull(mean_val),
+    srednie %>% filter(dzien_typ=="weekend", blok=="20-23") %>% pull(mean_val)
+  ),
+  Postac_eta = c(f_ro_811, f_ro_1215, f_ro_1619, f_ro_2023,
+                 f_we_811, f_we_1215, f_we_1619, f_we_2023),
+  Wartosc_eta = round(c(eta_ro_811, eta_ro_1215, eta_ro_1619, eta_ro_2023,
+                        eta_we_811, eta_we_1215, eta_we_1619, eta_we_2023), 4)
+)
+
+knitr::kable(
+  tabela,
+  col.names = c("Podgrupa", "Sr. liczba klientow", "Postac $\\eta_i$", "Wartosc $\\eta_i$"),
+  escape = FALSE,
+  caption = "Predyktory liniowe i srednie dla kazdej podgrupy (model z zadania 4).",
+  booktabs = TRUE
+)
+```
+
+Poziomem referencyjnym jest podgrupa **weekend, blok 12--15** ($\hat\beta_0$). Wartości $\hat\mu_i = e^{\hat\eta_i}$ odpowiadają dopasowanym średnim z modelu.
+
+\newpage
+
+# Test równości predyktorów liniowych dla weekendu
+
+Analiza wstępna i wyniki tabeli sugerują, że w weekendy klienci przychodzą ze zbliżoną częstotliwością niezależnie od pory dnia. Testujemy hipotezę zerową:
+
+$$H_0: \eta_{\text{we},8\text{-}11} = \eta_{\text{we},12\text{-}15} = \eta_{\text{we},16\text{-}19} = \eta_{\text{we},20\text{-}23}$$
+
+co jest równoważne 3 ograniczeniom liniowym:
+
+$$\hat\beta_{8\text{-}11} = 0, \quad \hat\beta_{16\text{-}19} = 0, \quad \hat\beta_{20\text{-}23} = 0.$$
+
+```{r test_wald}
+test_wald <- linearHypothesis(
+  model_poisson_3,
+  c("blok8-11 = 0",
+    "blok16-19 = 0",
+    "blok20-23 = 0")
+)
+
+#teraz dziala test walda bo poziom 12-15 jest poziomem referencyjnym w modelu, wiec model nie ma nazwy regresora blok12-15, ona lezy w intercepcie
+
+knitr::kable(
+  as.data.frame(test_wald)[, c("Df","Chisq","Pr(>Chisq)")],
+  digits  = 4,
+  caption = "Test Walda: rownosc predyktorow liniowych dla weekendu."
+)
+
+```
+
+```{r wald_p, include=FALSE}
+p_wald <- test_wald[["Pr(>Chisq)"]][2]
+```
+
+Wartość p = `r round(p_wald, 4)`.
+
+Nie odrzucamy H0 (p = `r round(p_wald, 3)` > 0.05) – brak podstaw do stwierdzenia, że predyktory liniowe dla podgrup weekendowych różnią się istotnie. Potwierdza to wizualną obserwację o jednostajnym ruchu klientów w weekendy.
+
+\newpage
+
+# Planowanie grafiku pracowników
+
+Jeden pracownik jest w stanie obsłużyć do 20 klientów na godzinę. Optymalna minimalna liczba pracowników dla danej podgrupy to $\lceil \hat\mu_i / 20 \rceil$, gdzie $\hat\mu_i = e^{\hat\eta_i}$.
+
+```{r grafik}
+tabela_grafik <- tabela %>%
+  mutate(
+    mu_hat   = round(exp(Wartosc_eta), 2),
+    min_prac = ceiling(mu_hat / 20)
+  ) %>%
+  select(Podgrupa, Srednia, mu_hat, min_prac)
+
+knitr::kable(
+  tabela_grafik,
+  col.names = c("Podgrupa", "Sr. empiryczna", "$\\hat{\\mu}_i$", "Min. pracownicy"), # empiryczna tzn liczona z danych a nie przez model
+  escape    = FALSE,
+  caption   = "Minimalna liczba pracownikow na godzine wg podgrupy.",
+  booktabs  = TRUE
+)
+```
+
+**Zalecenia dla właściciela sklepu:**
+
+- W godzinach **16--19 dni roboczych** (największy ruch) należy zapewnić największą liczbę pracowników.
+- W **weekendy** ruch jest bardziej równomierny -- można stosować stały grafik przez cały dzień.
+- Wczesne godziny (**8--11**) oraz późne wieczorne (**20--23**) charakteryzują się średnim ruchem -- wystarczy dwóch pracowników.

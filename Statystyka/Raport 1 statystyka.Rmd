@@ -1,0 +1,786 @@
+---
+title: "Raport Statystyka Lista 1"
+author: "Maximilian Rudnik"
+date: "`r Sys.Date()`"
+output: 
+  pdf_document:
+    toc: TRUE # Spis treści - automatyczny na początku dokumentu
+    toc_depth: 3 # Głębokość spisu - pokazuje do poziomu ### (3 hash)
+    number_sections: TRUE # Automatyczne numerowanie sekcji: 1, 1.1, 1.1.1
+header-includes:
+  - \usepackage{booktabs} # Ładne tabele (linie bez pionowych)
+  - \usepackage{longtable} # Tabele wielostronicowe
+  - \usepackage{array} # Lepsze formatowanie kolumn tabel
+  - \usepackage{multirow} # Łączenie wierszy w tabelach
+  - \usepackage{wrapfig} # Obrazki/wykresy opływane tekstem
+  - \usepackage{float} # Lepsze pozycjonowanie pływających obiektów
+  - \usepackage{colortbl} # Kolorowe tabele
+  - \usepackage{pdflscape} # Strony poziome (landscape)
+  - \usepackage{tabu} # Rozszerzone tabele
+  - \usepackage{threeparttable} # Tabele z przypisami
+  - \usepackage{threeparttablex} # Rozszerzone tabele z przypisami
+  - \usepackage[normalem]{ulem} # Podkreślenia tekstu
+  - \usepackage{makecell} # Łamanie linii w komórkach tabel
+---
+
+```{r setup, include=TRUE}
+
+set.seed(67)
+
+knitr::opts_chunk$set(
+  echo = TRUE, # Pokazuj kod R w finalnym PDF, ale to globalne można też ustawić lokalnie w określonym chunku, żeby akurat ten nie pokazywał i odwrotnie też
+  warning = FALSE, # Ukryj warningi (żeby nie psuły wyglądu)
+  message = FALSE, # Ukryj komunikaty (np. "Loading package...")
+  fig.align = "center", # Wyrównaj wykresy do środka
+  fig.width = 7, # Szerokość wykresów w calach
+  fig.height = 5, # Wysokość wykresów w calach
+  fig.pos = "H" # Pozycjonowanie wykresów: H = "Here" (nie pływaj)
+)
+```
+
+```{r biblioteki}
+
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+
+```
+
+# Wprowadzenie
+
+Niniejszy raport przedstawia wyniki symulacji i analizy pięciu estymatorów parametru położenia theta w rozkładzie normalnym (Zadanie 1) oraz estymatorów największej wiarogodności (MLE) dla rozkładu logistycznego i Cauchy’ego (Zadania 5 i 6). Wszystkie symulacje wykonano z 10 000 replikacji dla każdego scenariusza, by być turbo pewnym, że działają dobrze. Będą się również przeplatać zadania teoretyczne (Zadania 2, 3, 4, 7).
+
+W raporcie zaimplementowałem komendę set.seed(67), żeby czytelnik patrzył się na te same dane co ja.
+
+## Zadanie 1 - Analiza estymatorów dla rozkładu normalnego
+
+### Definicja estymatorów
+
+```{r estymatory}
+
+estymator_i <- function(x) {
+  mean(x)
+}
+
+estymator_ii <- function(x) {
+  median(x)
+}
+
+estymator_iii <- function(x) {
+  n <- length(x)
+  n_ciezkich <- max(1, floor(0.2 * n))
+  wagi <- c(rep(2, n_ciezkich), rep(1, n - n_ciezkich))
+  weighted.mean(x, wagi)
+}
+
+estymator_iv <- function(x) {
+  n <- length(x)
+  x_posortowane <- sort(x)
+  i <- 1:n
+  w <- dnorm(qnorm((i-1)/n)) - dnorm(qnorm(i/n))
+  sum(w * x_posortowane)
+}
+
+estymator_v <- function(x) {
+  0.5
+}
+
+```
+
+### Funkcja symulacji
+
+```{r symulacja}
+
+symuluj_scenariusz <- function(n, theta, sigma, replikacje = 10000) {
+  estymatory <- list(
+    "Średnia" = estymator_i,
+    "Mediana" = estymator_ii,
+    "Ważona" = estymator_iii,
+    "Kwantylowa" = estymator_iv,
+    "Zły" = estymator_v
+  )
+  
+  wyniki <- matrix(NA, nrow = replikacje, ncol = length(estymatory))
+  colnames(wyniki) <- names(estymatory)
+  
+  for (i in 1:replikacje) {
+    probka <- rnorm(n, theta, sigma)
+    for (j in 1:length(estymatory)) {
+      wyniki[i, j] <- estymatory[[j]](probka)
+    }
+  }
+  
+  metryki <- data.frame(
+    Estymator = names(estymatory),
+    Wariancja = apply(wyniki, 2, var),
+    MSE = apply(wyniki, 2, function(x) mean((x - theta)^2)),
+    Obciążenie = apply(wyniki, 2, function(x) mean(x - theta))
+  )
+  
+  return(list(
+    metryki = metryki,
+    szczegoly = wyniki
+  ))
+}
+
+```
+
+### Scenariusze symulacji
+
+```{r scenariusze}
+
+scenariusze <- list(
+  "(a) n=50, theta=1, sigma=1" = list(n = 50, theta = 1, sigma = 1),
+  "(b) n=50, theta=4, sigma=1" = list(n = 50, theta = 4, sigma = 1),
+  "(c) n=50, theta=1, sigma=2" = list(n = 50, theta = 1, sigma = 2)
+)
+
+wyniki_symulacji <- list()
+
+for (nazwa_scenariusza in names(scenariusze)) {
+  scenariusz <- scenariusze[[nazwa_scenariusza]]
+  wyniki_symulacji[[nazwa_scenariusza]] <- symuluj_scenariusz(
+    n = scenariusz$n,
+    theta = scenariusz$theta, 
+    sigma = scenariusz$sigma,
+    replikacje = 10000
+  )
+}
+
+```
+
+### Wyniki dla poszczególnych scenariuszy
+
+***Scenariusz (a) n=50, theta=1, sigma=1***
+
+```{r wyniki a}
+
+metryki_a <- wyniki_symulacji[["(a) n=50, theta=1, sigma=1"]]$metryki
+najlepszy_a <- metryki_a[which.min(metryki_a$MSE), ]
+
+knitr::kable(
+  metryki_a, 
+  format = "simple",
+  digits = 4,
+  caption = "Metryki estymatorów - Scenariusz (a)"
+)
+
+cat("\n**Najlepszy estymator:**", najlepszy_a$Estymator, 
+    "(MSE =", round(najlepszy_a$MSE, 4), ")\n")
+
+rysuj_rozklady <- function(wyniki, scenariusz_nazwa) {
+  if (scenariusz_nazwa == "(a) n=50, theta=1, sigma=1") theta_prawdziwe <- 1
+  else if (scenariusz_nazwa == "(b) n=50, theta=4, sigma=1") theta_prawdziwe <- 4
+  else theta_prawdziwe <- 1
+  
+  dane <- data.frame(wyniki$szczegoly)
+  dane_dlugie <- pivot_longer(dane, everything(), names_to = "Estymator", values_to = "Wartość")
+  
+  ggplot(dane_dlugie, aes(x = Wartość, color = Estymator, fill = Estymator)) +
+    geom_density(alpha = 0.3) +
+    geom_vline(xintercept = theta_prawdziwe, linetype = "dashed", color = "red", size = 1) +
+    ggtitle(paste("Rozkłady estymatorów -", scenariusz_nazwa)) +
+    theme_minimal() +
+    theme(plot.title = element_text(hjust = 0.5))
+}
+
+rysuj_rozklady(wyniki_symulacji[["(a) n=50, theta=1, sigma=1"]], "(a) n=50, theta=1, sigma=1")
+
+```
+
+```{r wyniki b}
+
+metryki_b <- wyniki_symulacji[["(b) n=50, theta=4, sigma=1"]]$metryki
+najlepszy_b <- metryki_b[which.min(metryki_b$MSE), ]
+
+knitr::kable(
+  metryki_b, 
+  format = "simple",
+  digits = 4,
+  caption = "Metryki estymatorów - Scenariusz (b)"
+)
+
+cat("\n**Najlepszy estymator:**", najlepszy_b$Estymator, 
+    "(MSE =", round(najlepszy_b$MSE, 4), ")\n")
+
+rysuj_rozklady(wyniki_symulacji[["(b) n=50, theta=4, sigma=1"]], "(b) n=50, theta=4, sigma=1")
+
+```
+
+***Scenariusz (c) n=50, theta=1, sigma=2***
+
+```{r wyniki c}
+
+metryki_c <- wyniki_symulacji[["(c) n=50, theta=1, sigma=2"]]$metryki
+najlepszy_c <- metryki_c[which.min(metryki_c$MSE), ]
+
+knitr::kable(
+  metryki_c, 
+  format = "simple",
+  digits = 4,
+  caption = "Metryki estymatorów - Scenariusz (c)"
+)
+
+cat("\n**Najlepszy estymator:**", najlepszy_c$Estymator, 
+    "(MSE =", round(najlepszy_c$MSE, 4), ")\n")
+
+rysuj_rozklady(wyniki_symulacji[["(c) n=50, theta=1, sigma=2"]], "(c) n=50, theta=1, sigma=2")
+
+```
+
+### Podsumowanie Zadania 1
+
+```{r podsumowanie}
+
+tabela_podsumowanie <- data.frame()
+for (nazwa_scenariusza in names(wyniki_symulacji)) {
+  metryki <- wyniki_symulacji[[nazwa_scenariusza]]$metryki
+  metryki$Scenariusz <- nazwa_scenariusza
+  tabela_podsumowanie <- rbind(tabela_podsumowanie, metryki)
+}
+
+tabela_przestawiona <- tabela_podsumowanie %>%
+  pivot_longer(cols = c(Wariancja, MSE, Obciążenie),
+               names_to = "Metryka", values_to = "Wartość") %>%
+  pivot_wider(names_from = Estymator, values_from = Wartość)
+
+knitr::kable(
+  tabela_przestawiona, 
+  format = "simple",
+  digits = 4,
+  caption = "Podsumowanie wszystkich scenariuszy - Zadanie 1"
+)
+
+```
+
+### Wnioski do Zadania 1
+
+1.  Średnia arytmetyczna - działa bardzo dobrze, mały rozrzut, małe MSE
+
+2.  Mediana - solidna, ale ma większą wariancję niż średnia
+
+3.  Średnia ważona - porównywalna do średniej, dobry kompromis
+
+4.  Średnia kwantylowa - czasami działa dobrze, ale bywa niestabilna
+
+5.  Zły estymator (zawsze 0.5) - katastrofalnie zły, ogromne obciążenie
+
+6.  Im większa próba (n=50 vs n=20), tym lepsze wszystkie estymatory (mniejsze MSE)
+
+7.  Im większe sigma, tym większy rozrzut wszystkich estymatorów
+
+8.  Średnia arytmetyczna wygrywa w większości scenariuszy
+
+## Zadanie 2 - Omówienie komendy set.seed(1)
+
+Gdy wykonujemy jakieś badania, tak jak np w tym raporcie bardzo często chcemy, żeby osoby które będą widzieć kiedyś nasz kod miały takie same rezultaty jak my po wczytaniu go jeżeli chodzi o wartości numeryczne bądź wykresy, ponieważ wnioski będą ich dotyczyć. Lub gdy będziemy szukać najlepszej metody, która będzie nam chciała np zrobić coś konkretnego z danymi typu bardziej rozciągnąć rozkład lub bardziej go zawęzić potrzebujemy ciągle tych samych danych, żeby wyniki były wiarygodne, a nie co wczytanie kodu innych, bo mogą się one lekko różnić, właśnie po to istnieje komenda set.seed(). Gdy ją dodamy do kodu i wywołamy wtedy wszstkie funkcje "losujące liczby" będą brać kolejne liczby ciągu liczb pseudo-losowych wygenerowanego w taki sposób, że punkt startowy to nasza liczba, którą dajemy do funkcji set.seed(), a generowaniem pseudo-losowych liczb zajmuje się skomplikowany algorytm. W taki sposób zagwarantujemy sobie i innym korzystającym z naszego kodu takie same dane za każdym uruchomieniem go.
+
+## Zadanie 3 - Estymacja największej wiarygodności dla rozkładu logistycznego
+
+### Podstawy teoretyczne
+
+Rozkład logistyczny $L(\theta, \sigma)$ z parametrem położenia $\theta$ i skalą $\sigma$ ma funkcję gęstości:
+
+$$f(x; \theta, \sigma) = \frac{\exp\left(-\frac{x - \theta}{\sigma}\right)}{\sigma\left[1 + \exp\left(-\frac{x - \theta}{\sigma}\right)\right]^2}$$
+
+Dla uproszczenia zakładamy $\sigma = 1$, więc funkcja gęstości upraszcza się do:
+
+$$f(x; \theta) = \frac{e^{-(x - \theta)}}{\left[1 + e^{-(x - \theta)}\right]^2}$$
+
+### Funkcja wiarogodności
+
+Dla próby $x_1, x_2, \ldots, x_n$ funkcja wiarogodności ma postać:
+
+$$L(\theta) = \prod_{i=1}^n \frac{e^{-(x_i - \theta)}}{\left[1 + e^{-(x_i - \theta)}\right]^2}$$
+
+### Funkcja log-wiarogodności
+
+Logarytmując funkcję wiarogodności otrzymujemy:
+
+$$l(\theta) = \sum_{i=1}^n (x_i - \theta) - 2\sum_{i=1}^n \log\left(1 + e^{-(x_i - \theta)}\right)$$
+
+### Równanie wiarogodności
+
+Aby znaleźć estymator największej wiarogodności, rozwiązujemy równanie:
+
+$$\frac{\partial l(\theta)}{\partial \theta} = 0$$
+
+Obliczamy pochodną:
+
+$$\frac{\partial l(\theta)}{\partial \theta} = -n + 2\sum_{i=1}^n \frac{e^{-(x_i - \theta)}}{1 + e^{-(x_i - \theta)}}$$
+
+Ostatecznie otrzymujemy równanie wiarygodności:
+
+$$\frac{\partial l(\theta)}{\partial \theta} = -n + 2\sum_{i=1}^n \frac{1}{1 + e^{x_i - \theta}} = 0$$
+
+Co daje:
+
+$$\sum_{i=1}^n \frac{1}{1 + e^{x_i - \theta}} = \frac{n}{2}$$ Rozwiązanie numeryczne Ponieważ równanie:
+
+$$\sum_{i=1}^n \frac{1}{1 + e^{x_i - \theta}} = \frac{n}{2}$$
+
+nie ma rozwiązania analitycznego, stosujemy metody numeryczne.
+
+## Zadanie 4 - Omówienie wybranej metody numerycznej wyznaczenia MLE na przykładzie parametru przesunięcia w rozkładzie logistycznym
+
+W naszym raporcie używamy metody gradientu:
+
+```{r MLE logistic}
+
+mle_logistic <- function(x) {
+  theta <- median(x)  # punkt startowy
+  for (i in 1:30) {
+    gradient <- sum(2 * (x - theta) / (1 + (x - theta)^2))
+    theta <- theta + 0.1 * gradient / length(x)
+    if (abs(gradient) < 1e-6) break
+  }
+  return(theta)
+}
+
+```
+
+1.  Wybieramy dobry punkt startowy np mediana próbki
+
+2.  Gradient mówi nam w którą stronę się poruszyć
+
+3.  Idziemy w kierunku gradientu z jakimś krokiem
+
+4.  Jak gradient jest mały to kończymy
+
+A to dlatego, że:
+
+-   Gradient dodatni = funkcja rośnie = idź w prawo (zwiększam theta)
+
+-   Gradient ujemny = funkcja maleje = idź w lewo (zmniejszam theta)
+
+-   Gradient bliski 0 = jestem przy optimum = STOP, optimum to wartość theta gdzie L(theta) jest największa, czyli MLE(najlepszy estymator)
+
+## Zadanie 5 i 6
+
+### Definicja MLE dla Cauchiego, bo dla Logistycznego już podaliśmy wyżej
+
+```{r MLE Cauchy}
+
+mle_cauchy <- function(x) {
+  theta <- median(x)
+  for (i in 1:30) {
+    gradient <- sum(2 * (x - theta) / (1 + (x - theta)^2))
+    theta <- theta + 0.1 * gradient / length(x)
+    if (abs(gradient) < 1e-6) break
+  }
+  return(theta)
+}
+
+```
+
+### Funkcja symulacji dla MLE
+
+```{r symulacja_MLE}
+
+symuluj_scenariusz_mle <- function(n, theta, sigma, rozklad, replikacje = 10000) {
+  estymatory <- numeric(replikacje)
+  
+  for (i in 1:replikacje) {
+    if (rozklad == "logistic") {
+      probka <- rlogis(n, theta, sigma)
+      estymatory[i] <- mle_logistic(probka)
+    } else {
+      probka <- rcauchy(n, theta, sigma)
+      estymatory[i] <- mle_cauchy(probka)
+    }
+  }
+  
+  return(list(
+    estymatory = estymatory,
+    metryki = data.frame(
+      MSE = mean((estymatory - theta)^2),
+      Obciążenie = mean(estymatory - theta),
+      Wariancja = var(estymatory)
+    )
+  ))
+}
+
+```
+
+### Definicje scenariuszy
+
+```{r scenariusze_MLE}
+
+scenariusze <- list(
+  "(a) n=50, theta=1, sigma=1" = list(n = 50, theta = 1, sigma = 1),
+  "(b) n=50, theta=4, sigma=1" = list(n = 50, theta = 4, sigma = 1),
+  "(c) n=50, theta=1, sigma=2" = list(n = 50, theta = 1, sigma = 2)
+)
+
+wyniki_logistic <- list()
+wyniki_cauchy <- list()
+
+for (nazwa in names(scenariusze)) {
+  scenariusz <- scenariusze[[nazwa]]
+  wyniki_logistic[[nazwa]] <- symuluj_scenariusz_mle(scenariusz$n, scenariusz$theta,
+                                                     scenariusz$sigma, "logistic", 10000)
+  wyniki_cauchy[[nazwa]] <- symuluj_scenariusz_mle(scenariusz$n, scenariusz$theta,
+                                                   scenariusz$sigma, "cauchy", 10000)
+}
+
+```
+
+### Wyniki dla wszystkich scenariuszy dla rozkładu logistycznego
+
+***Scenariusz (a) n=50, theta=1, sigma=1***
+
+```{r a logis}
+
+logistic_a <- wyniki_logistic[["(a) n=50, theta=1, sigma=1"]]$metryki
+cat("MSE:", round(logistic_a$MSE, 4), "\n")
+cat("Obciążenie:", round(logistic_a$Obciążenie, 4), "\n")
+cat("Wariancja:", round(logistic_a$Wariancja, 4), "\n")
+
+dane_logistic_a <- data.frame(Estymator = wyniki_logistic[["(a) n=50, theta=1, sigma=1"]]$estymatory)
+ggplot(dane_logistic_a, aes(x = Estymator)) +
+  geom_density(fill = "blue", alpha = 0.5) +
+  geom_vline(xintercept = 1, linetype = "dashed", color = "red", size = 1) +
+  ggtitle("Rozkład estymatorów MLE - Logistyczny (a)") +
+  theme_minimal()
+
+```
+
+***Scenariusz (b) n=50, theta=4, sigma=1***
+
+```{r b logis}
+
+logistic_b <- wyniki_logistic[["(b) n=50, theta=4, sigma=1"]]$metryki
+cat("MSE:", round(logistic_b$MSE, 4), "\n")
+cat("Obciążenie:", round(logistic_b$Obciążenie, 4), "\n")
+cat("Wariancja:", round(logistic_b$Wariancja, 4), "\n")
+
+dane_logistic_b <- data.frame(Estymator = wyniki_logistic[["(b) n=50, theta=4, sigma=1"]]$estymatory)
+ggplot(dane_logistic_b, aes(x = Estymator)) +
+  geom_density(fill = "blue", alpha = 0.5) +
+  geom_vline(xintercept = 4, linetype = "dashed", color = "red", size = 1) +
+  ggtitle("Rozkład estymatorów MLE - Logistyczny (b)") +
+  theme_minimal()
+
+```
+
+***Scenariusz (c) n=50, theta=1, sigma=2***
+
+```{r c logis}
+
+logistic_c <- wyniki_logistic[["(c) n=50, theta=1, sigma=2"]]$metryki
+cat("MSE:", round(logistic_c$MSE, 4), "\n")
+cat("Obciążenie:", round(logistic_c$Obciążenie, 4), "\n")
+cat("Wariancja:", round(logistic_c$Wariancja, 4), "\n")
+
+dane_logistic_c <- data.frame(Estymator = wyniki_logistic[["(c) n=50, theta=1, sigma=2"]]$estymatory)
+ggplot(dane_logistic_c, aes(x = Estymator)) +
+  geom_density(fill = "blue", alpha = 0.5) +
+  geom_vline(xintercept = 1, linetype = "dashed", color = "red", size = 1) +
+  ggtitle("Rozkład estymatorów MLE - Logistyczny (c)") +
+  theme_minimal()
+
+```
+
+### Wyniki dla wszystkich scenariuszy dla rozkładu cauchiego
+
+***Scenariusz (a) n=50, theta=1, sigma=1***
+
+```{r a cauchy}
+cauchy_a <- wyniki_cauchy[["(a) n=50, theta=1, sigma=1"]]$metryki
+cat("MSE:", round(cauchy_a$MSE, 4), "\n")
+cat("Obciążenie:", round(cauchy_a$Obciążenie, 4), "\n")
+cat("Wariancja:", round(cauchy_a$Wariancja, 4), "\n")
+
+dane_cauchy_a <- data.frame(Estymator = wyniki_cauchy[["(a) n=50, theta=1, sigma=1"]]$estymatory)
+ggplot(dane_cauchy_a, aes(x = Estymator)) +
+  geom_density(fill = "green", alpha = 0.5) +
+  geom_vline(xintercept = 1, linetype = "dashed", color = "red", size = 1) +
+  ggtitle("Rozkład estymatorów MLE - Cauchy (a)") +
+  theme_minimal()
+
+```
+
+***Scenariusz (b) n=50, theta=4, sigma=1***
+
+```{r b cauchy}
+
+cauchy_b <- wyniki_cauchy[["(b) n=50, theta=4, sigma=1"]]$metryki
+cat("MSE:", round(cauchy_b$MSE, 4), "\n")
+cat("Obciążenie:", round(cauchy_b$Obciążenie, 4), "\n")
+cat("Wariancja:", round(cauchy_b$Wariancja, 4), "\n")
+
+dane_cauchy_b <- data.frame(Estymator = wyniki_cauchy[["(b) n=50, theta=4, sigma=1"]]$estymatory)
+ggplot(dane_cauchy_b, aes(x = Estymator)) +
+  geom_density(fill = "green", alpha = 0.5) +
+  geom_vline(xintercept = 4, linetype = "dashed", color = "red", size = 1) +
+  ggtitle("Rozkład estymatorów MLE - Cauchy (b)") +
+  theme_minimal()
+
+```
+
+***Scenariusz (c) n=50, theta=1, sigma=2***
+
+```{r c cauchy}
+
+cauchy_c <- wyniki_cauchy[["(c) n=50, theta=1, sigma=2"]]$metryki
+cat("MSE:", round(cauchy_c$MSE, 4), "\n")
+cat("Obciążenie:", round(cauchy_c$Obciążenie, 4), "\n")
+cat("Wariancja:", round(cauchy_c$Wariancja, 4), "\n")
+
+dane_cauchy_c <- data.frame(Estymator = wyniki_cauchy[["(c) n=50, theta=1, sigma=2"]]$estymatory)
+ggplot(dane_cauchy_c, aes(x = Estymator)) +
+  geom_density(fill = "green", alpha = 0.5) +
+  geom_vline(xintercept = 1, linetype = "dashed", color = "red", size = 1) +
+  ggtitle("Rozkład estymatorów MLE - Cauchy (c)") +
+  theme_minimal()
+
+```
+
+### Porównanie obu rozkładów
+
+```{r porownanie}
+
+rysuj_porownanie <- function(wyniki_logistic, wyniki_cauchy, scenariusz_nazwa) {
+  if (scenariusz_nazwa == "(a) n=50, theta=1, sigma=1") theta_prawdziwe <- 1
+  else if (scenariusz_nazwa == "(b) n=50, theta=4, sigma=1") theta_prawdziwe <- 4
+  else theta_prawdziwe <- 1
+  
+  dane <- data.frame(
+    Logistyczny = wyniki_logistic[[scenariusz_nazwa]]$estymatory,
+    Cauchy = wyniki_cauchy[[scenariusz_nazwa]]$estymatory
+  )
+  
+  dane_dlugie <- pivot_longer(dane, everything(), names_to = "Rozkład", values_to = "Wartość")
+  
+  ggplot(dane_dlugie, aes(x = Wartość, fill = Rozkład, color = Rozkład)) +
+    geom_density(alpha = 0.4) +
+    geom_vline(xintercept = theta_prawdziwe, linetype = "dashed", color = "red", size = 1) +
+    ggtitle(paste("Porównanie rozkładów estymatorów -", scenariusz_nazwa)) +
+    theme_minimal() +
+    scale_fill_manual(values = c("Logistyczny" = "blue", "Cauchy" = "green")) +
+    scale_color_manual(values = c("Logistyczny" = "blue", "Cauchy" = "green"))
+}
+
+for (nazwa in names(scenariusze)) {
+  print(rysuj_porownanie(wyniki_logistic, wyniki_cauchy, nazwa))
+}
+
+```
+
+### Tabela podsumowująca
+
+```{r tabela podsumowaujaca}
+
+tabela_mle <- data.frame()
+for (nazwa in names(scenariusze)) {
+  tabela_mle <- rbind(tabela_mle,
+    data.frame(Scenariusz = nazwa, Rozklad = "Logistyczny", 
+               MSE = round(wyniki_logistic[[nazwa]]$metryki$MSE, 4),
+               Obciążenie = round(wyniki_logistic[[nazwa]]$metryki$Obciążenie, 4),
+               Wariancja = round(wyniki_logistic[[nazwa]]$metryki$Wariancja, 4)),
+    data.frame(Scenariusz = nazwa, Rozklad = "Cauchy",
+               MSE = round(wyniki_cauchy[[nazwa]]$metryki$MSE, 4),
+               Obciążenie = round(wyniki_cauchy[[nazwa]]$metryki$Obciążenie, 4),
+               Wariancja = round(wyniki_cauchy[[nazwa]]$metryki$Wariancja, 4))
+  )
+}
+
+knitr::kable(
+  tabela_mle, 
+  format = "simple",
+  digits = 4,
+  caption = "Podsumowanie estymacji MLE dla wszystkich scenariuszy"
+)
+
+```
+
+### Wnioski do obu rozkładów
+
+1.  Mediana to MVP - dobry punkt startowy dla estymacji położenia
+
+2.  Wybrana liczba kroków algorytmu to 30 iteracji, która w zupełności wystarcza
+
+3.  Obciążenie bliskie zeru we wszystkich scenariuszach w obu rozkładach
+
+4.  Symetria rozkładów wokół prawdziwego theta
+
+5.  Mała wariancja świadczy o dobrej precyzji
+
+6.  Małe MSE potwierdza dobrą jakość estymatorów
+
+7.  Stabilność metryk przy zmianie thety
+
+8.  Wrażliwość na skalę - wyraźny wzrost błędu przy większym odchyleniu
+
+## Zadanie 7 - Porównanie dla różnych wielkości próby
+
+### Symulacja dla n = 20 i n = 100
+
+```{r wczytanie innych wielkosci}
+
+scenariusze_n20 <- list(
+  "(a) n=20, theta=1, sigma=1" = list(n = 20, theta = 1, sigma = 1),
+  "(b) n=20, theta=4, sigma=1" = list(n = 20, theta = 4, sigma = 1),
+  "(c) n=20, theta=1, sigma=2" = list(n = 20, theta = 1, sigma = 2)
+)
+
+scenariusze_n50 <- list(
+  "(a) n=50, theta=1, sigma=1" = list(n = 50, theta = 1, sigma = 1),
+  "(b) n=50, theta=4, sigma=1" = list(n = 50, theta = 4, sigma = 1),
+  "(c) n=50, theta=1, sigma=2" = list(n = 50, theta = 1, sigma = 2)
+)
+
+scenariusze_n100 <- list(
+  "(a) n=100, theta=1, sigma=1" = list(n = 100, theta = 1, sigma = 1),
+  "(b) n=100, theta=4, sigma=1" = list(n = 100, theta = 4, sigma = 1),
+  "(c) n=100, theta=1, sigma=2" = list(n = 100, theta = 1, sigma = 2)
+)
+
+wyniki_n20_normal <- list()
+wyniki_n50_normal <- list()
+wyniki_n100_normal <- list()
+wyniki_n20_logistic <- list()
+wyniki_n50_logistic <- list()
+wyniki_n100_logistic <- list()
+wyniki_n20_cauchy <- list()
+wyniki_n50_cauchy <- list()
+wyniki_n100_cauchy <- list()
+
+for (nazwa in names(scenariusze_n20)) {
+  scenariusz <- scenariusze_n20[[nazwa]]
+  wyniki_n20_normal[[nazwa]] <- symuluj_scenariusz(scenariusz$n, scenariusz$theta, scenariusz$sigma, 5000)
+  wyniki_n20_logistic[[nazwa]] <- symuluj_scenariusz_mle(scenariusz$n, scenariusz$theta, scenariusz$sigma, "logistic", 5000)
+  wyniki_n20_cauchy[[nazwa]] <- symuluj_scenariusz_mle(scenariusz$n, scenariusz$theta, scenariusz$sigma, "cauchy", 5000)
+}
+
+for (nazwa in names(scenariusze_n50)) {
+  scenariusz <- scenariusze_n50[[nazwa]]
+  wyniki_n50_normal[[nazwa]] <- symuluj_scenariusz(scenariusz$n, scenariusz$theta, scenariusz$sigma, 5000)
+  wyniki_n50_logistic[[nazwa]] <- symuluj_scenariusz_mle(scenariusz$n, scenariusz$theta, scenariusz$sigma, "logistic", 5000)
+  wyniki_n50_cauchy[[nazwa]] <- symuluj_scenariusz_mle(scenariusz$n, scenariusz$theta, scenariusz$sigma, "cauchy", 5000)
+}
+
+for (nazwa in names(scenariusze_n100)) {
+  scenariusz <- scenariusze_n100[[nazwa]]
+  wyniki_n100_normal[[nazwa]] <- symuluj_scenariusz(scenariusz$n, scenariusz$theta, scenariusz$sigma, 5000)
+  wyniki_n100_logistic[[nazwa]] <- symuluj_scenariusz_mle(scenariusz$n, scenariusz$theta, scenariusz$sigma, "logistic", 5000)
+  wyniki_n100_cauchy[[nazwa]] <- symuluj_scenariusz_mle(scenariusz$n, scenariusz$theta, scenariusz$sigma, "cauchy", 5000)
+}
+
+```
+
+### Wyniki różnych n dla rozkładu normalnego z zad 1
+
+```{r wyniki roznych n dla normalnego}
+
+tabela_normal_zad7 <- data.frame()
+
+# Funkcja do dodawania wyników dla danego n
+dodaj_wyniki_normal <- function(wyniki_list, n_value) {
+  temp_df <- data.frame()
+  for (nazwa in names(wyniki_list)) {
+    wyniki <- wyniki_list[[nazwa]]$metryki
+    for (i in 1:nrow(wyniki)) {
+      temp_df <- rbind(temp_df,
+        data.frame(n = n_value, Scenariusz = nazwa,
+                   Estymator = wyniki$Estymator[i],
+                   MSE = round(wyniki$MSE[i], 4),
+                   Obciążenie = round(wyniki$Obciążenie[i], 4),
+                   Wariancja = round(wyniki$Wariancja[i], 4))
+      )
+    }
+  }
+  return(temp_df)
+}
+
+tabela_normal_zad7 <- rbind(tabela_normal_zad7, dodaj_wyniki_normal(wyniki_n20_normal, 20))
+tabela_normal_zad7 <- rbind(tabela_normal_zad7, dodaj_wyniki_normal(wyniki_n50_normal, 50))
+tabela_normal_zad7 <- rbind(tabela_normal_zad7, dodaj_wyniki_normal(wyniki_n100_normal, 100))
+
+# Sortowanie
+tabela_normal_zad7 <- tabela_normal_zad7[order(tabela_normal_zad7$n, tabela_normal_zad7$Scenariusz, tabela_normal_zad7$Estymator), ]
+
+knitr::kable(
+  tabela_normal_zad7, 
+  format = "simple",
+  digits = 4,
+  caption = "Zadanie 1 - Wyniki dla rozkładu normalnego (różne wielkości próby)"
+)
+
+```
+
+### Wyniki różnych n dla rozkładów Cauchiego i Logistycznego
+
+```{r wyniki dla roznych n dla cauchiego i logis}
+
+tabela_mle_zad7 <- data.frame()
+
+# Funkcja do dodawania wyników MLE
+dodaj_wyniki_mle <- function(wyniki_logistic, wyniki_cauchy, n_value) {
+  temp_df <- data.frame()
+  for (nazwa in names(wyniki_logistic)) {
+    logistic <- wyniki_logistic[[nazwa]]$metryki
+    cauchy <- wyniki_cauchy[[nazwa]]$metryki
+    
+    temp_df <- rbind(temp_df,
+      data.frame(n = n_value, Scenariusz = nazwa, Rozklad = "Logistyczny",
+                 MSE = round(logistic$MSE, 4),
+                 Obciążenie = round(logistic$Obciążenie, 4),
+                 Wariancja = round(logistic$Wariancja, 4)),
+      data.frame(n = n_value, Scenariusz = nazwa, Rozklad = "Cauchy",
+                 MSE = round(cauchy$MSE, 4),
+                 Obciążenie = round(cauchy$Obciążenie, 4),
+                 Wariancja = round(cauchy$Wariancja, 4))
+    )
+  }
+  return(temp_df)
+}
+
+tabela_mle_zad7 <- rbind(tabela_mle_zad7, dodaj_wyniki_mle(wyniki_n20_logistic, wyniki_n20_cauchy, 20))
+tabela_mle_zad7 <- rbind(tabela_mle_zad7, dodaj_wyniki_mle(wyniki_n50_logistic, wyniki_n50_cauchy, 50))
+tabela_mle_zad7 <- rbind(tabela_mle_zad7, dodaj_wyniki_mle(wyniki_n100_logistic, wyniki_n100_cauchy, 100))
+
+tabela_mle_zad7 <- tabela_mle_zad7[order(tabela_mle_zad7$n, tabela_mle_zad7$Scenariusz, tabela_mle_zad7$Rozklad), ]
+
+knitr::kable(
+  tabela_mle_zad7, 
+  format = "simple",
+  digits = 4,
+  caption = "Zadania 5-6 - Wyniki dla rozkładów logistycznego i Cauchy'ego (różne wielkości próby)"
+)
+
+```
+
+### Wnioski do zadania 7
+
+***Wpływ wielkości próby na precyzję estymacji:***
+
+1. Dla rozkładu normalnego (Zadanie 1):
+
+- Średnia arytmetyczna pozostaje najlepszym estymatorem niezależnie od wielkości próby
+
+- Wzrost n z 20 do 100 powoduje ~5-krotne zmniejszenie MSE
+
+- Stabilność rankingów w sensie, że kolejność efektywności estymatorów utrzymuje się (Średnia > Ważona > Mediana > Kwantylowa > Zły)
+
+- Wszystkie estymatory poza f kwantylową oraz złym estymatorem mają prawie niezauważalne różnice w obciążoności, oraz nie są obciążone, czego nie można powiedzieć napewno o kwantylowej, która jest bardzo zależna od rozmiaru próbki i konkretnych parametrów, a o złym estymatorze nie wspomne nawet
+
+2. Dla rozkładów Logistycznego oraz Cauchiego (Zadania 5-6):
+
+- MLE dla Cauchy'ego konsekwentnie lepsze niż dla logistycznego we wszystkich scenariuszach
+
+- Redukcja MSE ~6 razy przy zwiększeniu próby (n=20 => n=100), a przy (n=20 => n=50) następuje redukcja MSE ~3 razy, co skutkuje przy n = 100, naprawdę dobre wyniki, bo nasze estymatory są całkiem blisko prawdziwego theta(MSE < 0.1 => estymator blisko prawdziwego theta)
+
+- rozmiar próby nie wpływa znacząco na obciążenie estymatorów
+
+***Ogólne wnioski:***
+
+- Dla małych prób (n=20) wszystkie metody dają rozsądne wyniki, ale precyzja ograniczona
+
+- Dla dużych prób (n=100) osiągamy wysoką precyzję niezależnie od metody
+
+
+# Wnioski końcowe z całej listy
+
+Wielkość próby wpływa na precyzję, ale wybór właściwego estymatora dla danego rozkładu ma fundamentalne znaczenie dla jakości estymacji. Dla danych normalnych proste estymatory wystarczą, podczas gdy dla rozkładów z ciężkimi ogonami konieczne jest użycie MLE, z wyraźną przewagą estymatora dla rozkładu Cauchy'ego. Wybranie odpowiedniej metody numerycznej również jest ważne, gdyż sugerowana metoda na liście(ta Newtona)
+w moim przypadku dawała bardzo brzydkie wyniki szczególnie przy rozkładzie Cauchiego, dlatego zdecydowałem się na metodę gradientu.

@@ -1,0 +1,810 @@
+---
+title: "Lista 1 – Regresja Logistyczna"
+subtitle: "Zaawansowane Modele Liniowe"
+author: "Maximilian Rudnik"
+date: "`r Sys.Date()`"
+output: 
+  pdf_document:
+    toc: TRUE
+    toc_depth: 3
+    number_sections: TRUE
+    latex_engine: xelatex
+    keep_tex: false
+header-includes:
+   - \usepackage{polski}
+   - \usepackage{amsmath}
+   - \usepackage{amssymb}
+   - \usepackage{booktabs}
+   - \usepackage{caption}
+   - \usepackage{float}
+   - \floatplacement{figure}{htbp}
+   - \usepackage{graphicx}
+   - \captionsetup[figure]{labelfont=bf}
+   - \captionsetup[table]{labelfont=bf}
+   - \usepackage{needspace}
+   - \raggedbottom
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo    = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.width = 7,
+  fig.height = 5
+)
+```
+
+```{r biblioteki}
+library(stats)
+library(ROCR)
+library(ggplot2)
+library(MASS)
+library(knitr)
+library(dplyr)
+library(tidyr)
+library(patchwork)
+```
+
+---
+
+# Analiza Danych – Regresja Logistyczna
+
+## Wczytanie danych
+
+```{r wczytanie-danych}
+data_new <- read.csv("D://R_studia//modele liniowe//lista_1.csv", sep = ",")
+data_new$success <- as.factor(data_new$success)
+```
+
+Zbiór danych zawiera `r nrow(data_new)` obserwacji i trzy zmienne:
+- **success** – zmienna binarna (0 = nie przyjęty, 1 = przyjęty),
+- **numeracy** – wynik z testu rachunkowego,
+- **anxiety** – poziom niepewności/lęku studenta.
+
+```{r podglad-danych}
+kable(head(data_new), caption = "Pierwsze wiersze zbioru danych")
+```
+
+---
+
+## Eksploracyjna analiza danych
+
+### Boxplot dla zmiennej `numeracy`
+
+```{r boxplot-numeracy, fig.cap="Rozkład wyników testu rachunkowego w grupach przyjętych i nieprzyjętych."}
+ggplot(data_new, aes(x = success, y = numeracy, fill = success)) +
+  geom_boxplot(alpha = 0.7) +
+  scale_fill_manual(values = c("#E07B7B", "#7BBCE0")) +
+  labs(
+    title = "Rozkład numeracy w grupach przyjętych i nieprzyjętych",
+    x = "Sukces (0 = nie przyjęty, 1 = przyjęty)",
+    y = "Wynik z testu rachunkowego (numeracy)"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none", plot.title = element_text(hjust = 0.5))
+```
+
+**Wnioski:** Osoby przyjęte (success = 1) osiągają wyraźnie wyższe wyniki w teście rachunkowym. Mediany obu grup są wyraźnie od siebie oddzielone, co sugeruje, że zmienna `numeracy` ma istotny związek z wynikiem rekrutacji.
+
+### Boxplot dla zmiennej `anxiety`
+
+```{r boxplot-anxiety, fig.cap="Rozkład poziomu lęku w grupach przyjętych i nieprzyjętych."}
+ggplot(data_new, aes(x = success, y = anxiety, fill = success)) +
+  geom_boxplot(alpha = 0.7) +
+  scale_fill_manual(values = c("#E07B7B", "#7BBCE0")) +
+  labs(
+    title = "Rozkład anxiety w grupach przyjętych i nieprzyjętych",
+    x = "Sukces (0 = nie przyjęty, 1 = przyjęty)",
+    y = "Poziom lęku (anxiety)"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none", plot.title = element_text(hjust = 0.5))
+```
+
+**Wnioski:** Osoby nieprzyjęte charakteryzują się wyższym poziomem lęku (`anxiety`). Zmienna ta wydaje się więc negatywnie skorelowana z sukcesem rekrutacyjnym.
+
+---
+
+## Model regresji logistycznej – funkcja linkująca `logit`
+
+### Teoria
+
+W regresji logistycznej modelujemy prawdopodobieństwo sukcesu $p_i = P(Y_i = 1 \mid \mathbf{x}_i)$ za pomocą związku:
+
+$$
+\log\frac{p_i}{1 - p_i} = \eta_i = \beta_0 + \beta_1 \cdot \text{anxiety}_i + \beta_2 \cdot \text{numeracy}_i
+$$
+
+Stąd:
+
+$$
+p_i = \frac{e^{\eta_i}}{1 + e^{\eta_i}} = \frac{1}{1 + e^{-\eta_i}}
+$$
+
+Parametry $\boldsymbol{\beta}$ wyznaczamy metodą **największej wiarogodności (MLE)**. Logarytm funkcji wiarogodności ma postać:
+
+$$
+\ell(\boldsymbol{\beta}) = \sum_{i=1}^n \left[ y_i \log p_i + (1 - y_i) \log(1 - p_i) \right]
+$$
+
+Nie istnieje analityczne rozwiązanie równania $\nabla \ell(\boldsymbol{\beta}) = \mathbf{0}$, dlatego stosuje się algorytmy do optymalizacji wypukłej czyli metody numeryczne, np. algorytm **IRLS** (Iteratively Reweighted Least Squares), **GO** (Gradient Descent) czy **Metoda Newtona**
+
+### Dopasowanie modelu
+
+```{r model-logit}
+model_logistyczny <- glm(
+  data = data_new,
+  formula = success ~ anxiety + numeracy,
+  family = binomial(link = logit)
+)
+```
+
+```{r summary-logit}
+s <- summary(model_logistyczny)
+tabela_coef <- as.data.frame(s$coefficients)
+colnames(tabela_coef) <- c("Estymator", "Błąd std.", "Wartość z", "p-wartość")
+kable(round(tabela_coef, 4), caption = "Estymatory parametrów modelu logistycznego")
+```
+
+### Predykcja dla nowego studenta
+
+Wyznaczymy przewidywane prawdopodobieństwo sukcesu dla studenta z $\text{anxiety} = 13$ i $\text{numeracy} = 10$.
+
+**Ręczne obliczenia (model logit):**
+
+$$
+\hat{\eta} = \hat{\beta}_0 + \hat{\beta}_1 \cdot 13 + \hat{\beta}_2 \cdot 10
+$$
+
+$$
+\hat{p} = \frac{e^{\hat{\eta}}}{1 + e^{\hat{\eta}}}
+$$
+
+```{r predykcja-logit}
+predykcja <- predict.glm(
+  model_logistyczny,
+  newdata = data.frame(anxiety = 13, numeracy = 10),
+  type = "response"
+)
+
+beta <- coef(model_logistyczny)
+eta <- beta[1] + beta[2] * 13 + beta[3] * 10
+predyktor_reczny <- exp(eta) / (1 + exp(eta))
+```
+
+Przewidywane prawdopodobieństwo sukcesu wynosi $\hat{p} = `r round(predykcja, 4)`$ (R) oraz $\hat{p} = `r round(predyktor_reczny, 4)`$ (ręcznie) – wartości są zgodne.
+
+### Krzywa ROC
+
+**Krzywa ROC** (Receiver Operating Characteristic) przedstawia zależność między czułością (TPR – True Positive Rate) a 1 – swoistością (FPR – False Positive Rate) dla różnych progów klasyfikacji. Im bardziej krzywa zbliża się do lewego górnego rogu, tym lepszy klasyfikator. Pole pod krzywą (**AUC**) wynosi od 0,5 (losowy klasyfikator) do 1 (idealny klasyfikator).
+
+```{r roc-logit, fig.cap="Krzywa ROC dla modelu z funkcją linkującą logit."}
+# library(pROC)
+# roc_obj <- roc(response = data_new$success, predictor = Y_hat)
+# auc_value <- auc(roc_obj)
+# 
+# # Tworzenie własnej ramki danych
+# df_roc_pROC <- data.frame(
+#   fpr = 1 - roc_obj$specificities,
+#   tpr = roc_obj$sensitivities
+# )
+# 
+# # Rysowanie
+# ggplot(data = df_roc_pROC, aes(x = fpr, y = tpr)) +
+#   geom_line(color = "#2C85C1", linewidth = 1.2) +
+#   geom_abline(intercept = 0, slope = 1, 
+#              linetype = "dashed", color = "gray50") +
+#   annotate("text", x = 0.7, y = 0.2,
+#            label = paste0("AUC = ", round(auc_value, 3)),
+#            size = 5, color = "#2C85C1") +
+#   labs(
+#     title = "Krzywa ROC – model logit",
+#     x = "FPR (1 – Swoistość)",
+#     y = "TPR (Czułość)"
+#   ) +
+#   theme_minimal()
+# czemu to nie działa ??????? w sensie działa ale nie wygląda tak jak miała wyglądać krzywa ROC 
+
+Y_hat <- predict(model_logistyczny, type = "response")
+
+pred_roc <- prediction(predictions = Y_hat, labels = data_new$success)
+
+perf <- performance(prediction.obj = pred_roc, "tpr", "fpr") # trzeba dać mu opakowane Y_hat oraz Y i to robi obiekt
+# pred_roc a ten dopisuje metodę jaka ma być użyta i obrabia obiekt ładnie
+
+auc_logit <- performance(pred_roc, "auc")@y.values[[1]]
+
+df_roc <- data.frame(
+  fpr = unlist(perf@x.values), # pakiet ROCR ma przestarzałą składnię i tu jak wchodzimy do listy to zamiast $ piszemy @ więc to tak jakbym napisał perf$x.values no i tak samo dla y, zwróćmy uwagę jak w fpr dokopujemy się do x.values, a w tpr dokopujemy się do y.values musimy dobrze zdefiniować co leży na której osi
+  tpr = unlist(perf@y.values)
+)
+
+ggplot(data = df_roc, aes(x = fpr, y = tpr)) +
+  geom_line(color = "#2C85C1", linewidth = 1.2) +
+  geom_abline(intercept = 0, slope = 1, linetype = "dashed", color = "gray50") +
+  annotate("text", x = 0.7, y = 0.2,
+           label = paste0("AUC = ", round(auc_logit, 3)),
+           size = 5, color = "#2C85C1") +
+  labs(
+    title = "Krzywa ROC – model logit",
+    x = "FPR (1 – Swoistość)",
+    y = "TPR (Czułość)"
+  ) +
+  theme_minimal() + theme(plot.title = element_text(hjust = 0.5))
+```
+
+\newpage
+
+---
+
+## Porównanie funkcji linkujących
+
+### Teoria
+
+W uogólnionych modelach liniowych (GLM) dla zmiennej binarnej możemy stosować różne **funkcje linkujące**, które odwzorowują predyktor liniowy $\eta$ na przedział $(0,1)$:
+
+| Funkcja | Funkcja linkująca $\eta = g(p)$ | Funkcja odwrotna $p = g^{-1}(\eta)$ |
+|---|---|---|
+| **logit** | $\eta = \ln\left(\dfrac{p}{1-p}\right)$ | $p = \dfrac{e^\eta}{1+e^\eta}$ |
+| **probit** | $\eta = \Phi^{-1}(p)$ | $p = \Phi(\eta)$ |
+| **cauchit** | $\eta = \tan\left(\pi\left(p - \frac{1}{2}\right)\right)$ | $p = \dfrac{1}{2} + \dfrac{1}{\pi}\arctan(\eta)$ |
+| **cloglog** | $\eta = \ln(-\ln(1-p))$ | $p = 1 - e^{-e^\eta}$ |
+
+### Dopasowanie modeli i porównanie predykcji
+
+```{r modele-linkujace}
+model_probit <- glm(success ~ anxiety + numeracy, data = data_new,
+                     family = binomial(link = probit))
+model_cauchit <- glm(success ~ anxiety + numeracy, data = data_new,
+                     family = binomial(link = cauchit))
+model_cloglog <- glm(success ~ anxiety + numeracy, data = data_new,
+                     family = binomial(link = cloglog))
+
+pred_probit <- predict(model_probit, newdata = data.frame(anxiety=13, numeracy=10), type="response")
+pred_cauchit <- predict(model_cauchit, newdata = data.frame(anxiety=13, numeracy=10), type="response")
+pred_cloglog <- predict(model_cloglog, newdata = data.frame(anxiety=13, numeracy=10), type="response")
+
+tabela_pred <- data.frame(
+  Model = c("logit", "probit", "cauchit", "cloglog"),
+  Predykcja = round(c(predykcja, pred_probit, pred_cauchit, pred_cloglog), 4),
+  AIC = round(c(AIC(model_logistyczny), AIC(model_probit),
+                      AIC(model_cauchit), AIC(model_cloglog)), 2)
+)
+kable(tabela_pred, caption = "Porównanie modeli z różnymi funkcjami linkującymi (anxiety=13, numeracy=10)")
+```
+### Porównanie estymatorów parametrów i wyników testów istotności
+
+```{r summary-logit-jeszcze-raz}
+s <- summary(model_logistyczny)
+tabela_coef <- as.data.frame(s$coefficients)
+colnames(tabela_coef) <- c("Estymator", "Błąd std.", "Wartość z", "p-wartość")
+kable(round(tabela_coef, 4), caption = "Estymatory parametrów modelu logistycznego")
+```
+
+```{r}
+s <- summary(model_probit)$coefficients
+colnames(s) <- c("Estymator", "Błąd std.", "Wartość z", "p-wartość")
+kable(round(as.data.frame(s), 4), caption = "Estymatory parametrów – model probit")
+```
+
+```{r}
+s <- summary(model_cauchit)$coefficients
+colnames(s) <- c("Estymator", "Błąd std.", "Wartość z", "p-wartość")
+kable(round(as.data.frame(s), 4), caption = "Estymatory parametrów – model cauchit")
+```
+
+```{r}
+s <- summary(model_cloglog)$coefficients
+colnames(s) <- c("Estymator", "Błąd std.", "Wartość z", "p-wartość")
+kable(round(as.data.frame(s), 4), caption = "Estymatory parametrów – model cloglog")
+```
+**Wniosek:** 
+
+1. Kierunek wpływu jest zgodny we wszystkich 4 modelach
+
+- anxiety ma ujemny współczynnik (czyli wzrost lęku zmniejsza prawdopodobieństwo sukcesu)
+
+- numeracy ma dodatni współczynnik (czyli lepsze umiejętności liczenia zwiększają szansę na sukces)
+
+2. Istotność statystyczna zmienia się dramatycznie
+
+- Model cauchit "gubi" istotność statystyczną, widać to po p-wartościach, w modelu cauchit każda z $p\text{-wartości}$ estymatorów jest > $\alpha = 0.05$. Prawdopodobna przyczyna, może być taka, że model cauchit ma "grubsze ogony" (jest bardziej odporny na obserwacje odstające). Jeśli w danych nie ma skrajnych wartości, cauchit traci efektywność – stad większe błędy standardowe
+
+- Model cloglog gubi istotność statystyczną tylko dla intercepta, ale wskazuje, że obie zmienne objaśniające są istotnymi predyktorami, więc nie zawiódł nas
+
+- Modele logit i probit dają zgodne wyniki
+
+### Porównanie krzywych ROC
+
+```{r roc-porownanie, fig.cap="Porównanie krzywych ROC dla czterech funkcji linkujących."}
+roc_df_fun <- function(model, label) {
+  yh <- predict(model, type = "response")
+  pr <- prediction(yh, data_new$success)
+  pf <- performance(pr, "tpr", "fpr")
+  data.frame(fpr = unlist(pf@x.values), tpr = unlist(pf@y.values), model = label)
+}
+
+df_all_roc <- rbind(
+  roc_df_fun(model_logistyczny, "logit"),
+  roc_df_fun(model_probit, "probit"),
+  roc_df_fun(model_cauchit, "cauchit"),
+  roc_df_fun(model_cloglog, "cloglog")
+)
+
+ggplot(df_all_roc, aes(x = fpr, y = tpr, color = model)) +
+  geom_line(linewidth = 1) +
+  geom_abline(intercept = 0, slope = 1, linetype = "dashed", color = "gray50") +
+  labs(
+    title = "Porównanie krzywych ROC dla różnych funkcji linkujących",
+    x = "FPR (1 – Swoistość)",
+    y = "TPR (Czułość)",
+    color = "Funkcja linkująca"
+  ) +
+  theme_minimal() + theme(plot.title = element_text(hjust = 0.5))
+```
+
+\newpage
+
+**Wniosek:** Model najlepiej dopasowany to ten z najmniejszą wartością AIC. Krzywe ROC dla wszystkich modeli są do siebie bardzo zbliżone, a wręcz wszystkie poza cloglog są identyczne co sugeruje, że wybór funkcji linkującej nie ma tu kluczowego znaczenia.
+
+---
+
+## Szczegółowa analiza modelu logit
+
+### Macierz kowariancji estymatorów
+
+**Teoria.** Asymptotyczna macierz kowariancji estymatora MLE $\hat{\boldsymbol{\beta}}$ wyznaczana jest jako odwrotność macierzy informacji Fishera:
+
+$$
+\text{Cov}(\hat{\boldsymbol{\beta}}) \approx \mathcal{J}^{-1}(\hat{\boldsymbol{\beta}})
+$$
+
+Macierz informacji Fishera ma postać:
+
+$$
+\mathcal{J}(\hat{\boldsymbol{\beta}}) = \mathbf{X}^\top \mathbf{S} \mathbf{X}
+$$
+
+gdzie $\mathbf{S} = \text{diag}\left(\hat{p}_i (1 - \hat{p}_i)\right)$ jest macierzą diagonalną wag wynikającą z wariancji obserwacji w modelu Bernoulli'ego.
+
+```{r macierz-kowariancji}
+M1 <- model_logistyczny
+Y_hat_m <- predict(M1, type = "response")
+S_diag  <- diag(Y_hat_m * (1 - Y_hat_m))
+X_model <- model.matrix(M1)
+J <- t(X_model) %*% S_diag %*% X_model
+J_inv <- solve(J)
+
+tabela_cov <- data.frame(
+  Parametr = c("$\\hat{\\beta}_0$", "$\\hat{\\beta}_1$ (anxiety)", "$\\hat{\\beta}_2$ (numeracy)"),
+  SD_reczne = round(sqrt(diag(J_inv)), 6),
+  SD_summary = round(summary(M1)$coefficients[, "Std. Error"], 6)
+)
+kable(tabela_cov,
+      col.names = c("Parametr", "SD z $\\mathcal{J}^{-1}$ (ręcznie)", "SD z summary()"),
+      caption = "Porównanie odchyleń standardowych estymatorów",
+      escape = FALSE)
+```
+
+Wartości na przekątnej $\mathcal{J}^{-1}$ to wariancje estymatorów $\hat{\beta}_j$. Ich pierwiastki pokrywają się z kolumną `Std. Error` zwracaną przez `summary()`.
+
+### Test istotności obu zmiennych objaśniających
+
+**Teoria.** Chcemy przetestować hipotezę:
+
+$$
+H_0: \beta_1 = \beta_2 = 0 \quad \text{vs} \quad H_1: \text{co najmniej jedno } \beta_j \neq 0
+$$
+
+Stosujemy **test ilorazu wiarogodności (LRT)**:
+
+$$
+\Lambda = 2\left[\ell(\hat{\boldsymbol{\beta}}) - \ell(\hat{\boldsymbol{\beta}}_0)\right] \xrightarrow{d} \chi^2(k)
+$$
+
+gdzie $k = 2$ to liczba ograniczeń(to ile zmiennych testujemy), $\ell(\hat{\boldsymbol{\beta}})$ to log-wiarogodność modelu pełnego, a $\ell(\hat{\boldsymbol{\beta}}_0)$ modelu z samym interceptem.
+
+```{r test-lrt}
+M2 <- glm(success ~ 1, data = data_new, family = binomial(link = logit)) # model z samym interceptem
+lrt_test <- anova(M2, M1, test = "Chisq") # anova liczy dewiancja(M2) - dewiancja(M1) czyli dev(model_zredukowany) - dev(model_pelny) deviance to miara dopasowania to samo co w regresji liniowej SSE czyli kwadraty residuow a jak sie testowalo czy wszystkie zmienne sa istotne czy moze nie sa? a no wlasnie tak tylko ze sie wydzialalo przez roznice dfow i MSE a tu nie ma tego bo nie ma tak skomplikowanych rzeczy, tu jest prosto.
+chi2_stat <- lrt_test$Deviance[2] # wycaigamy doslownie tutaj roznice dewiancji ta sama co obliczylismy na gorze
+p_val <- lrt_test$`Pr(>Chi)`[2]
+
+tabela_lrt <- data.frame(
+  Model = c("Pełny (anxiety + numeracy)", "Zredukowany (tylko intercept)"),
+  Dewiancja = round(c(deviance(M1), deviance(M2)), 4),
+  df = c(M1$df.residual, M2$df.residual)
+)
+kable(tabela_lrt, caption = "Porównanie dewiancji modeli w teście LRT")
+```
+
+Statystyka testu wynosi $\Lambda = `r round(chi2_stat, 4)`$ przy $df = 2$, co daje $p\text{-wartość} = `r format(p_val, scientific = TRUE, digits = 3)`$. Bardzo mała wartość $p$ pozwala odrzucić $H_0$ – tzn że przynajmniej jedna zmienna objaśniająca jest istotna w naszym pełnym modelu.
+
+### Wpływ parametru `epsilon` na wartości estymatorów poszczególnych parametrów
+
+**Teoria.** Algorytm IRLS wyznacza $\hat{\boldsymbol{\beta}}$ iteracyjnie. Kryterium zbieżności definiowane jest przez parametr `epsilon`:
+
+<!-- ten wzor mowi tyle ze bada jak bardzo sie zmienila dewiancja miedzy ostatnimi dwoma iteracjami -->
+
+$$
+\frac{|D^{(k+1)} - D^{(k)}|}{|D^{(k+1)}| + 0.1} < \varepsilon
+$$ 
+
+gdzie $D^{(k)}$ to dewiancja w $k$-tej iteracji. Domyślna wartość w R to `epsilon = 1e-8`. Im mniejsze $\varepsilon$, tym algorytm wykonuje więcej iteracji, dążąc do dokładniejszego wyznaczenia $\hat{\boldsymbol{\beta}}$.
+
+```{r epsilon}
+M3 <- glm(success ~ anxiety + numeracy, data = data_new,
+          family = binomial(link = logit), epsilon = 1/10)
+M4 <- glm(success ~ anxiety + numeracy, data = data_new,
+          family = binomial(link = logit), epsilon = 1/100)
+M5 <- glm(success ~ anxiety + numeracy, data = data_new,
+          family = binomial(link = logit), epsilon = 1/1000)
+M6 <- glm(success ~ anxiety + numeracy, data = data_new,
+          family = binomial(link = logit), epsilon = 1e-6)
+
+tabela_epsilon <- data.frame(
+  epsilon = c("$10^{-1}$", "$10^{-2}$", "$10^{-3}$", "$10^{-6}$", "$10^{-8}$ (domyślne)"),
+  iteracje = c(M3$iter, M4$iter, M5$iter, M6$iter, M1$iter),
+  beta0 = round(c(coef(M3)[1], coef(M4)[1], coef(M5)[1], coef(M6)[1], coef(M1)[1]), 4),
+  beta_anx = round(c(coef(M3)[2], coef(M4)[2], coef(M5)[2], coef(M6)[2], coef(M1)[2]), 4),
+  beta_num = round(c(coef(M3)[3], coef(M4)[3], coef(M5)[3], coef(M6)[3], coef(M1)[3]), 4)
+)
+
+kable(tabela_epsilon,
+      col.names = c("$\\varepsilon$", "Iteracje", "$\\hat{\\beta}_0$",
+                    "$\\hat{\\beta}_{\\mathrm{anxiety}}$", "$\\hat{\\beta}_{\\mathrm{numeracy}}$"),
+      caption = "Porównanie liczby iteracji i wartości estymatorów dla różnych $\\varepsilon$",
+      escape = FALSE)
+```
+
+**Wniosek:** Mniejsze $\varepsilon$ wymaga więcej iteracji, ale prowadzi do dokładniejszych estymatorów. Przy $\varepsilon = 10^{-1}$ algorytm zatrzymuje się przedwcześnie i estymatory mogą odbiegać od prawdziwych wartości MLE.
+
+---
+
+# Symulacje
+
+## Symulacja 1: $n = 400$, $p = 3$, niezależne regresory
+
+### Teoria
+
+Zakładamy model regresji logistycznej bez wyrazu wolnego:
+
+$$
+P(Y_i = 1 \mid \mathbf{x}_i) = \frac{1}{1 + e^{-\mathbf{x}_i^\top \boldsymbol{\beta}}}
+$$
+
+z $\boldsymbol{\beta} = (3, 3, 3)^\top$ i $\mathbf{x}_i \sim \mathcal{N}(\mathbf{0}, \sigma^2 \mathbf{I})$, gdzie $\sigma^2 = 1/400$.
+
+Z asymptotycznej teorii MLE wiemy, że:
+
+$$
+\hat{\boldsymbol{\beta}} \xrightarrow{d} \mathcal{N}\left(\boldsymbol{\beta},\ \mathcal{I}(\boldsymbol{\beta})^{-1}\right)
+$$
+
+gdzie macierz informacji Fishera to:
+
+$$
+\mathcal{I}(\boldsymbol{\beta}) = \mathbf{X}^\top \mathbf{W} \mathbf{X}, \quad \mathbf{W} = \text{diag}\left(p_i(1-p_i)\right)
+$$
+
+### Wyniki
+
+```{r symulacja-1, cache=TRUE}
+set.seed(676767)
+n <- 400
+p <- 3
+sigma_x <- 1/20
+
+X <- mvrnorm(n = n, mu = rep(0, p), Sigma = diag(sigma_x^2, p))
+beta_true <- c(3, 3, 3)
+
+p_true_fisher <- 1 / (1 + exp(-X %*% beta_true))
+W_fisher <- diag(as.vector(p_true_fisher * (1 - p_true_fisher)))
+Fisher_info <- t(X) %*% W_fisher %*% X
+asympt_cov <- solve(Fisher_info)
+
+n_sim <- 1000
+beta_hat_df <- as.data.frame(matrix(NA, nrow = n_sim, ncol = p)) # zapisujemy tu beta_1, beta_2, beta_3 estymatory ofc
+colnames(beta_hat_df) <- paste0("beta", 1:p)
+
+for (i in 1:n_sim) {
+  p_i <- 1 / (1 + exp(-X %*% beta_true))
+  y_i <- rbinom(n, size = 1, prob = p_i) # robimy jakby na odwrot to co zawsze bo teraz policzylismy pi i generujhemy Yeki z prawdoposdobienstwem pi bo pi jest z odcinka (0, 1), a Yeki sa ze zbioru {0, 1}
+  m_i <- glm(y_i ~ X - 1, family = binomial(link = "logit"))
+  beta_hat_df[i,] <- coef(m_i)
+}
+
+beta_long <- beta_hat_df %>%
+  pivot_longer(cols = everything(), 
+               names_to = "parametr", 
+               values_to = "estymator") %>%
+  mutate(parametr_nr = as.numeric(gsub("beta", "", parametr))) # gsub znajduje pattern w texcie i go usuwa w tym przypadku beta i zostawia puste miejsce za niego czyli zostanie sama liczba, uzylismy tego plus as.numeric pozniej zeby z textu zrobic liczbe, a to jest nam po to potrzebne, żeby facet_wrap() lub filter() wiedziały, który parametr jest który
+```
+
+```{r funkcja_do_rysowania_hist}
+# 2. Funkcja do rysowania dla jednego parametru
+rysuj_histogram <- function(j) {
+  dane <- beta_long %>% filter(parametr_nr == j) # do tego byl ten gsub
+  
+  ggplot(dane, aes(x = estymator)) +
+    geom_histogram(aes(y = after_stat(density)), 
+                   bins = 30, 
+                   fill = "orange", 
+                   color = "white",
+                   alpha = 0.7) +
+    stat_function(fun = dnorm, 
+                  args = list(mean = beta_true[j], 
+                              sd = sqrt(asympt_cov[j, j])),
+                  color = "red", 
+                  linewidth = 1.2) +
+    labs(title = bquote(hat(beta)[.(j)]),
+         x = bquote(hat(beta)[.(j)]),
+         y = "Gęstość") +
+    theme_minimal() +
+    theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+}
+```
+
+
+
+```{r symulacja-1-hist, fig.cap="Histogramy estymatorów z nałożonym asymptotycznym rozkładem normalnym (n=400, p=3)."}
+p1 <- rysuj_histogram(1)
+p2 <- rysuj_histogram(2)
+p3 <- rysuj_histogram(3)
+
+p1 + p2 + p3
+```
+
+Przypomnienie wzoru na kowariancję, który obrazuje co dzieje się gdy liczymy macierz kowariancji wektora estymatorów:
+
+$$
+\operatorname{Cov}(\beta_j, \beta_k) = \frac{1}{n-1} \sum_{i=1}^{n} (\beta_j^{(i)} - \bar{\beta}_j)(\beta_k^{(i)} - \bar{\beta}_k)
+$$
+
+```{r symulacja-1-wyniki}
+bias <- colMeans(beta_hat_df) - beta_true # obciazenie = estymator - prawdziwa wartosc
+emp_cov <- cov(beta_hat_df)
+
+kable(
+  data.frame(
+    Parametr = c("$\\hat{\\beta}_1$", "$\\hat{\\beta}_2$", "$\\hat{\\beta}_3$"),
+    Bias = round(bias, 5),
+    EmpSD = round(sqrt(diag(emp_cov)), 5),
+    AsymSD = round(sqrt(diag(asympt_cov)), 5)
+  ),
+  col.names = c("Parametr", "Obciążenie", "Empiryczne SD", "Asymptotyczne SD"),
+  caption = "Wyniki symulacji: n=400, p=3, niezależne regresory",
+  escape = FALSE
+)
+```
+
+**Wnioski:** Histogramy estymatorów są zbliżone do rozkładu normalnego wskazanego przez teorię asymptotyczną. Obciążenie estymatorów jest bliskie zeru, a empiryczna macierz kowariancji jest zgodna z asymptotyczną.
+
+---
+
+## Symulacja 2: Wpływ liczby obserwacji – $n = 100$
+```{r symulacja-2, cache=TRUE}
+n2 <- 100
+X2 <- mvrnorm(n = n2, mu = rep(0, p), Sigma = diag(sigma_x^2, p))
+
+p_true_fisher2 <- 1 / (1 + exp(-X2 %*% beta_true))
+W_fisher2 <- diag(as.vector(p_true_fisher2 * (1 - p_true_fisher2)))
+Fisher_info2 <- t(X2) %*% W_fisher2 %*% X2
+asympt_cov2 <- solve(Fisher_info2)
+
+beta_hat_df2 <- as.data.frame(matrix(NA, nrow = n_sim, ncol = p))
+colnames(beta_hat_df2) <- paste0("beta", 1:p)
+
+for (i in 1:n_sim) {
+  p_i <- 1 / (1 + exp(-X2 %*% beta_true))
+  y_i <- rbinom(n2, size = 1, prob = p_i)
+  m_i <- glm(y_i ~ X2 - 1, family = binomial(link = "logit"))
+  beta_hat_df2[i,] <- coef(m_i)
+}
+
+beta_long2 <- beta_hat_df2 %>%
+  pivot_longer(cols = everything(),
+               names_to = "parametr",
+               values_to = "estymator") %>%
+  mutate(parametr_nr = as.numeric(gsub("beta", "", parametr)))
+```
+
+
+```{r symulacja-2-hist, fig.cap="Histogramy estymatorów z nałożonym asymptotycznym rozkładem normalnym (n=100, p=3)."}
+rysuj_histogram2 <- function(j) {
+  dane <- beta_long2 %>% filter(parametr_nr == j)
+  ggplot(dane, aes(x = estymator)) +
+    geom_histogram(aes(y = after_stat(density)),
+                   bins = 30, fill = "orange", color = "white", alpha = 0.7) +
+    stat_function(fun = dnorm,
+                  args = list(mean = beta_true[j], sd = sqrt(asympt_cov2[j, j])),
+                  color = "red", linewidth = 1.2) +
+    labs(title = bquote(hat(beta)[.(j)]),
+         x = bquote(hat(beta)[.(j)]),
+         y = "Gęstość") +
+    theme_minimal() +
+    theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+}
+
+p1 <- rysuj_histogram2(1)
+p2 <- rysuj_histogram2(2)
+p3 <- rysuj_histogram2(3)
+p1 + p2 + p3
+```
+
+```{r symulacja-2-wyniki}
+bias2 <- colMeans(beta_hat_df2) - beta_true
+emp_cov2 <- cov(beta_hat_df2)
+
+kable(
+  data.frame(
+    Parametr = c("$\\hat{\\beta}_1$", "$\\hat{\\beta}_2$", "$\\hat{\\beta}_3$"),
+    Bias = round(bias2, 5),
+    EmpSD = round(sqrt(diag(emp_cov2)), 5),
+    AsymSD = round(sqrt(diag(asympt_cov2)), 5)
+  ),
+  col.names = c("Parametr", "Obciążenie", "Empiryczne SD", "Asymptotyczne SD"),
+  caption   = "Wyniki symulacji: n=100, p=3, niezależne regresory",
+  escape    = FALSE
+)
+```
+
+**Wnioski:** Przy mniejszej próbie ($n = 100$) rozproszenie estymatorów jest większe. Histogramy są szersze, a dopasowanie do asymptotycznego rozkładu normalnego – słabsze niż dla $n = 400$.
+
+---
+
+## Symulacja 3: Wpływ korelacji między regresorami
+
+W tej symulacji wiersze macierzy $X$ są losowane z $\mathcal{N}(\mathbf{0}, \boldsymbol{\Sigma})$, gdzie:
+
+$$
+\boldsymbol{\Sigma} = \frac{1}{n} \mathbf{S}, \quad S_{ii} = 1, \quad S_{ij} = 0{,}3 \text{ dla } i \neq j
+$$
+
+```{r symulacja-3, cache=TRUE}
+n3 <- 400
+S_mat <- matrix(0.3, nrow = p, ncol = p)
+diag(S_mat) <- 1
+Sigma3 <- S_mat / n3
+X3 <- mvrnorm(n = n3, mu = rep(0, p), Sigma = Sigma3)
+
+p_true_fisher3 <- 1 / (1 + exp(-X3 %*% beta_true))
+W_fisher3 <- diag(as.vector(p_true_fisher3 * (1 - p_true_fisher3)))
+Fisher_info3 <- t(X3) %*% W_fisher3 %*% X3
+asympt_cov3 <- solve(Fisher_info3)
+
+beta_hat_df3 <- as.data.frame(matrix(NA, nrow = n_sim, ncol = p))
+colnames(beta_hat_df3) <- paste0("beta", 1:p)
+
+for (i in 1:n_sim) {
+  p_i <- 1 / (1 + exp(-X3 %*% beta_true))
+  y_i <- rbinom(n3, size = 1, prob = p_i)
+  m_i <- glm(y_i ~ X3 - 1, family = binomial(link = "logit"))
+  beta_hat_df3[i,] <- coef(m_i)
+}
+
+beta_long3 <- beta_hat_df3 %>%
+  pivot_longer(cols = everything(),
+               names_to = "parametr",
+               values_to = "estymator") %>%
+  mutate(parametr_nr = as.numeric(gsub("beta", "", parametr)))
+```
+
+```{r symulacja-3-hist, fig.cap="Histogramy estymatorów z nałożonym asymptotycznym rozkładem normalnym (n=400, p=3, korelacja=0.3)."}
+rysuj_histogram3 <- function(j) {
+  dane <- beta_long3 %>% filter(parametr_nr == j)
+  ggplot(dane, aes(x = estymator)) +
+    geom_histogram(aes(y = after_stat(density)),
+                   bins = 30, fill = "orange", color = "white", alpha = 0.7) +
+    stat_function(fun = dnorm,
+                  args = list(mean = beta_true[j], sd = sqrt(asympt_cov3[j, j])),
+                  color = "red", linewidth = 1.2) +
+    labs(title = bquote(hat(beta)[.(j)]),
+         x = bquote(hat(beta)[.(j)]),
+         y = "Gęstość") +
+    theme_minimal() +
+    theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+}
+
+p1 <- rysuj_histogram3(1)
+p2 <- rysuj_histogram3(2)
+p3 <- rysuj_histogram3(3)
+p1 + p2 + p3
+```
+
+```{r symulacja-3-wyniki}
+bias3 <- colMeans(beta_hat_df3) - beta_true
+emp_cov3 <- cov(beta_hat_df3)
+
+kable(
+  data.frame(
+    Parametr = c("$\\hat{\\beta}_1$", "$\\hat{\\beta}_2$", "$\\hat{\\beta}_3$"),
+    Bias = round(bias3, 5),
+    EmpSD = round(sqrt(diag(emp_cov3)), 5),
+    AsymSD = round(sqrt(diag(asympt_cov3)), 5)
+  ),
+  col.names = c("Parametr", "Obciążenie", "Empiryczne SD", "Asymptotyczne SD"),
+  caption = "Wyniki symulacji: n=400, p=3, korelacja=0.3",
+  escape = FALSE
+)
+```
+
+**Wnioski:** Korelacja między regresorami zwiększa wariancję estymatorów w porównaniu do przypadku niezależnych zmiennych. Asymptotyczna teoria nadal dobrze przybliża empiryczne rozkłady.
+
+\newpage
+
+---
+
+## Symulacja 4: Wpływ liczby regresorów – $p = 20$
+```{r symulacja-4, cache=TRUE}
+n4 <- 400
+p4 <- 20
+X4 <- mvrnorm(n = n4, mu = rep(0, p4), Sigma = diag(sigma_x^2, p4))
+beta4 <- rep(3, p4)
+
+p_true_fisher4 <- 1 / (1 + exp(-X4 %*% beta4))
+W_fisher4 <- diag(as.vector(p_true_fisher4 * (1 - p_true_fisher4)))
+Fisher_info4 <- t(X4) %*% W_fisher4 %*% X4
+asympt_cov4 <- solve(Fisher_info4)
+
+beta_hat_df4 <- as.data.frame(matrix(NA, nrow = n_sim, ncol = p4))
+colnames(beta_hat_df4) <- paste0("beta", 1:p4)
+
+for (i in 1:n_sim) {
+  p_i <- 1 / (1 + exp(-X4 %*% beta4))
+  y_i <- rbinom(n4, size = 1, prob = p_i)
+  m_i <- glm(y_i ~ X4 - 1, family = binomial(link = "logit"))
+  beta_hat_df4[i,] <- coef(m_i)
+}
+
+# dla p=20 pokazujemy tylko pierwsze 3 parametry na histogramach
+beta_long4 <- beta_hat_df4 %>%
+  select(beta1, beta2, beta3) %>%
+  pivot_longer(cols = everything(),
+               names_to = "parametr",
+               values_to = "estymator") %>%
+  mutate(parametr_nr = as.numeric(gsub("beta", "", parametr)))
+```
+
+```{r symulacja-4-hist, fig.cap="Histogramy pierwszych trzech estymatorów z nałożonym asymptotycznym rozkładem normalnym (n=400, p=20)."}
+rysuj_histogram4 <- function(j) {
+  dane <- beta_long4 %>% filter(parametr_nr == j)
+  ggplot(dane, aes(x = estymator)) +
+    geom_histogram(aes(y = after_stat(density)),
+                   bins = 30, fill = "orange", color = "white", alpha = 0.7) +
+    stat_function(fun = dnorm,
+                  args = list(mean = beta4[j], sd = sqrt(asympt_cov4[j, j])),
+                  color = "red", linewidth = 1.2) +
+    labs(title = bquote(hat(beta)[.(j)]),
+         x = bquote(hat(beta)[.(j)]),
+         y = "Gęstość") +
+    theme_minimal() +
+    theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+}
+
+p1 <- rysuj_histogram4(1)
+p2 <- rysuj_histogram4(2)
+p3 <- rysuj_histogram4(3)
+p1 + p2 + p3
+```
+
+```{r symulacja-4-wyniki}
+bias4 <- colMeans(beta_hat_df4) - beta4
+emp_cov4 <- cov(beta_hat_df4)
+
+kable(
+  data.frame(
+    Parametr = c("$\\hat{\\beta}_1$", "$\\hat{\\beta}_2$", "$\\hat{\\beta}_3$"),
+    Bias = round(bias4[1:3], 5),
+    EmpSD = round(sqrt(diag(emp_cov4))[1:3], 5),
+    AsymSD = round(sqrt(diag(asympt_cov4))[1:3], 5)
+  ),
+  col.names = c("Parametr", "Obciążenie", "Empiryczne SD", "Asymptotyczne SD"),
+  caption = "Wyniki symulacji: n=400, p=20, niezależne regresory (pierwsze 3 parametry)",
+  escape = FALSE
+)
+```
+
+**Wnioski:** Przy $p = 20$ i $n = 400$ asymptotyczna teoria nadal działa dobrze dla poszczególnych estymatorów. Wzrost liczby parametrów nie pogarsza znacząco jakości aproksymacji. Lecz większe $p$ ma wpływ na obciązenie estymatorów.

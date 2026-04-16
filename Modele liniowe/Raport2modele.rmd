@@ -1,0 +1,1175 @@
+---
+title: "Raport 2 z modeli liniowych"
+author: "Maximilian Rudnik"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output: 
+  pdf_document:
+    toc: TRUE
+    toc_depth: 3
+    number_sections: TRUE
+header-includes:
+   - \usepackage{polski}
+   - \usepackage{amsmath}
+   - \usepackage{amssymb}
+   - \usepackage{booktabs}
+   - \usepackage{caption}
+   - \usepackage{float}
+   - \usepackage{graphicx}
+   - \captionsetup[figure]{labelfont=bf}
+   - \captionsetup[table]{labelfont=bf}
+   - \usepackage{booktabs}
+---
+
+\pagenumbering{arabic}
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.pos = "H",
+  out.width = "90%"
+)
+
+library(ggplot2)
+library(dplyr)
+library(kableExtra)
+library(gridExtra)
+library(MASS)
+
+set.seed(123)  # dla reprodukowalności
+
+```
+
+```{r, echo = FALSE, results = 'asis'}
+
+cat("\\pagebreak")
+
+```
+
+# Wprowadzenie i metodyka
+
+Raport przedstawia analizę danych z pliku \texttt{CH01PR20.txt}, dotyczących zależności między czasem obsługi (w godzinach) a liczbą serwisowanych kopiarek. Druga kolumna zawiera liczbę kopiarek ($x$), a pierwsza kolumna zawiera czas potrzebny na ich obsługę ($y$).
+
+Metody statystyczne użyte w raporcie zostały szczegółowo opisane językiem LaTex i przedstawione czytelnikowi w miejscu ich zastosowania.
+
+```{r, echo = FALSE, results = 'asis'}
+
+cat("\\pagebreak")
+
+```
+
+# Zadania z listy 2
+
+## Zadanie 1: Wizualizacja wstępna danych
+
+### Cel: Przedstawienie danych na wykresie rozrzutu i ocena liniowości zależności.
+
+```{r zadanie1_data, include = TRUE}
+
+# Wczytanie danych
+dane <- read.table("CH01PR20.txt", header = FALSE)
+colnames(dane) <- c("czas", "k")
+
+# Wykres rozrzutu
+ggplot(dane, aes(x = k, y = czas)) +
+  geom_point(color = "steelblue", size = 2.5, alpha = 0.8) +
+  labs(
+    x = "Liczba kopiarek, k",
+    y = "Czas obsługi [godziny]",
+    title = "Wizualizacja danych"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.title = element_text(size = 10),
+    plot.margin = margin(0.5, 0.5, 0.5, 0.5, "cm"),
+    plot.title = element_text(hjust = 0.5)
+  )
+
+# Obliczenie współczynnika korelacji
+kor <- cor(dane$k, dane$czas)
+
+# Obliczenie Współczynnika determinacji
+R2 <- kor^2
+
+```
+
+```{r, echo = FALSE, results = 'asis'}
+
+cat("\\pagebreak")
+
+```
+
+### Analiza statystyczna
+
+1. Po zobaczeniu danych na wykresie można stwierdzić, że układają się w przybliżeniu liniowo(tworzą w przybliżeniu rosnącą funkcję liniową)
+
+2. Do bardziej wiarygodnej oceny liniowości zależności wykorzystano **współczynnik korelacji liniowej Pearsona**, który mówi o sile i kierunku związku liniowego, zdefiniowany jako:
+
+\begin{equation}
+r = \frac{\sum_{i=1}^{n}(x_i - \bar{x})(y_i - \bar{y})}{\sqrt{\sum_{i=1}^{n}(x_i - \bar{x})^2 \sum_{i=1}^{n}(y_i - \bar{y})^2}}
+\end{equation}
+
+gdzie:
+
+- $x_i$ - liczba kopiarek w $i$-tej obserwacji,
+
+- $y_i$ - czas obsługi w $i$-tej obserwacji,
+
+- $\bar{x}$ - średnia liczba kopiarek,
+
+- $\bar{y}$ - średni czas obsługi,
+
+- $n$ - liczba obserwacji.
+
+**Wartość współczynnika korelacji:**
+
+$r$ = `r kor`
+
+*Interpretacja:*
+
+Im większe $r$ tym punkty leżą bliżej estymowanej prostej regresji oraz jeżeli $r$ jest dodatnie to punkty rosną a jak ujemne to maleją.
+
+**Współczynnik determinacji:** 
+
+$R^2 = r^2 \approx$ `r R2`
+
+*Interpretacja:*
+
+Im większe $R^2$ tym więcej wariancji zmiennej $Y$ jest wyjaśnionej zmienną $X$
+
+### Wnioski
+
+Na podstawie:
+
+1. Wizualnej analizy wykresu rozrzutu (Rysunek 1)
+
+2. Obliczonego współczynnika korelacji liniowej Pearsona $r$ = `r round(kor, 4)`
+
+można stwierdzić, że zależność między czasem obsługi a liczbą kopiarek jest silna i w przybliżeniu liniowa. Wartość $R^2 \approx$ `r round(R2, 4)` oznacza, że około `r round(R2 * 100, 1)`\% zmienności czasu obsługi jest wyjaśniane przez liniową zależność od liczby kopiarek.
+
+```{r, echo = FALSE, results = 'asis'}
+
+cat("\\pagebreak")
+
+```
+
+## Zadanie 2: Regresja liniowa
+
+### Cel: Wyznaczenie równania regresji liniowej $y = \beta_0 + \beta_1 x$ metodą najmniejszych kwadratów.
+
+```{r zadanie2, include=FALSE}
+
+# Obliczenia 'ręczne' ze wzorów teoretycznych
+x <- dane$k
+y <- dane$czas
+n <- nrow(dane)
+
+beta1 <- sum((x - mean(x)) * (y - mean(y))) / sum((x - mean(x))^2)
+beta0 <- mean(y) - beta1 * mean(x)
+
+```
+
+### Metoda: Wzory teoretyczne
+
+Estymatory parametrów $\beta_0$ i $\beta_1$ metodą najmniejszych kwadratów:
+
+\begin{equation}
+\hat{\beta}_1 = \frac{\sum_{i=1}^{n}(x_i - \bar{x})(y_i - \bar{y})}{\sum_{i=1}^{n}(x_i - \bar{x})^2}
+\end{equation}
+
+\begin{equation}
+\hat{\beta}_0 = \bar{y} - \hat{\beta}_1 \bar{x}
+\end{equation}
+
+**Wyniki obliczeń estymatorów:**
+
+- $\hat{\beta}_1 \approx$ `r beta1`
+
+- $\hat{\beta}_0 \approx$ `r beta0`
+
+```{r wykres 2}
+
+# Obliczamy wartości teoretyczne
+y_hat <- beta0 + beta1 * x
+
+ggplot(dane, aes(x = k, y = czas)) +
+  geom_point(color = "steelblue", size = 2.5, alpha = 0.8) +
+  geom_line(aes(y = y_hat), color = "red", linewidth = 1) +
+  labs(
+    x = "Liczba kopiarek, k",
+    y = "Czas obsługi [godziny]",
+    title = "Równanie regresji liniowej",
+    subtitle = "Nałożone na nasze dane"
+  ) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5),
+        plot.subtitle = element_text(hjust = 0.5))
+
+```
+
+### Równanie regresji
+
+\begin{equation}
+\hat{y} = `r round(beta0, 3)` + `r round(beta1, 3)` \cdot x
+\end{equation}
+
+## Zadanie 3: Przedziały ufności dla parametrów
+
+### Cel: Wyznaczenie 95% przedziałów ufności dla parametrów $\beta_0$ i $\beta_1$
+
+```{r zadanie3, include=FALSE}
+
+# Obliczenia do przedziałów ufności
+n <- nrow(dane)
+x_srednia <- mean(x)
+SSx <- sum((x - x_srednia)^2)
+
+# Błąd standardowy reszt
+y_hat <- beta0 + beta1 * x
+residua <- y - y_hat
+MSE <- sum(residua^2) / (n - 2)
+s <- sqrt(MSE) 
+
+# Błędy standardowe parametrów
+se_beta1 <- s / sqrt(SSx)
+se_beta0 <- s * sqrt(1/n + x_srednia^2 / SSx)
+
+# Kwantyl rozkładu t-Studenta (jednostronny prawostronny)
+t_quant <- qt(0.975, df = n - 2)  # dla 95% przedziału ufności
+
+# Właśnie zrozumiałem czemu w R w funkcji do kwantyli przy dwustronnych przedzialach ufnosci np qt zawsze dajemy 0.975 jak konstruujemy te
+# przedzialy ufnosci P(T > t[α/2])  =  α/2  =>  P(T ≤ t[1 - α/2])  =  1 - P(T < t[α/2])  =  1 − α/2, to byly jednostronne przedzialy
+# ufnosci, my chcemy przedzialy ufnosci dwustronne, więc chcemy: P(−t≤T≤t) = 1 − α, chcemy zawsze 1 - α dla przedzialow ufnosci dwustronnych
+# bo to oznacza ze Pole pod krzywą między −t, a t wynosi 1 - α, no i dobra P(−t[1 − α/2] ≤ T ≤ t[1 − α/2]) = 1 − α i ta nasza funkcja qt w R
+# liczy t[1 − α/2, df = n - 2] wiec liczymy sobie takie cos i rozkldamy na dwie strony bo przedzial ufnosci jest dwustronny :DDDD i dlatego
+# też jak liczymy np przedzial ufnosci dla rozkladu F to jest to jednostronny przedzial bo zawsze wiekszy niz 0 jest ten rozklad i tam bierzemy P(F ≤ f[1 - α])  =  1 − α
+
+# Przedziały ufności ręcznie
+PCI_beta1 <- c(beta1 - t_quant * se_beta1, beta1 + t_quant * se_beta1)
+PCI_beta0 <- c(beta0 - t_quant * se_beta0, beta0 + t_quant * se_beta0)
+
+```
+
+### Metoda: Wzory teoretyczne
+
+Błąd standardowy estymatorów:
+\begin{equation}
+s_{\hat{\beta}1} = \frac{s}{\sqrt{SS{x}}}, \quad s_{\hat{\beta}0} = s \sqrt{\frac{1}{n} + \frac{\bar{x}^2}{SS{x}}}
+\end{equation}
+
+gdzie:
+
+$s = \sqrt{MSE} = \sqrt{\frac{\sum(y_i - \hat{y}_i)^2}{n-2}}$ = `r round(s, 3)`
+
+$SS_{x} = \sum(x_i - \bar{x})^2$ = `r round(SSx, 2)`
+
+$t_{1-\alpha/2, n-2} = t_{0.975,`r n-2`}$ = `r round(t_quant, 3)`
+
+Obliczenia:
+
+$s_{\hat{\beta}_1}$ = `r round(se_beta1, 4)`
+
+$s_{\hat{\beta}_0}$ = `r round(se_beta0, 4)`
+
+Przedziały ufności:
+
+- Dla $\beta_1$: 
+
+\begin{equation}
+\hat{\beta}_1 \pm t_{1-\alpha/2, n-2} \cdot s_{\hat{\beta}_1}
+\end{equation}
+
+- Dla $\beta_0$: 
+
+\begin{equation}
+\hat{\beta}_0 \pm t_{1-\alpha/2, n-2} \cdot s_{\hat{\beta}_0}
+\end{equation}
+
+Wyniki:
+
+$\beta_1 \in$ [`r round(PCI_beta1[1], 3)`, `r round(PCI_beta1[2], 3)`]
+
+$\beta_0 \in$ [`r round(PCI_beta0[1], 3)`, `r round(PCI_beta0[2], 3)`]
+
+```{r, echo = FALSE, results = 'asis'}
+
+cat("\\pagebreak")
+
+```
+
+## Zadanie 4: Testy istotności parametrów
+
+### Cel: Przeprowadzenie testów istotności dla parametrów $\beta_0$ i $\beta_1$
+
+```{r zadanie4_obliczenia, include=FALSE}
+
+# Test dla beta1
+T_beta1 <- beta1 / se_beta1
+p_beta1 <- 2 * pt(-abs(T_beta1), df = n - 2)
+
+# Test dla beta0  
+T_beta0 <- beta0 / se_beta0
+p_beta0 <- 2 * pt(-abs(T_beta0), df = n - 2)
+
+```
+
+### Definicja p-wartości
+
+**p-wartość** to prawdopodobieństwo otrzymania wyników przynajmniej tak ekstremalnych jak zaobserwowane, przy założeniu że hipoteza zerowa jest prawdziwa. Czyli dla dwustronnego testu T:
+
+\[
+p = 2 \times P(T \leq -|T_{\text{obs}}|) = 2 \times P(T \geq |T_{\text{obs}}|)
+\]
+gdzie $T \sim t_{n-2}$ przy założeniu $H_0$
+
+### Test dla parametru $\beta_1$
+
+**Hipotezy:**
+
+$H_0: \beta_1 = 0$ (liczba kopiarek nie wpływa na czas obsługi)
+
+$H_1: \beta_1 \neq 0$ (liczba kopiarek wpływa na czas obsługi)
+
+**Statystyka testowa:**
+
+$T = \frac{\hat{\beta}_1}{s_{\hat{\beta}_1}}$
+
+**Wartość statystyki testowej:** `r round(T_beta1, 4)`
+
+**Rozkład:** $T \sim t_{n-2}$ przy założeniu $H_0$
+
+**p-wartość:** `r format(p_beta1, scientific = TRUE)`
+
+### Wnioski z testu dla parametru $\beta_1$
+
+**Odrzucamy $H_1$** na poziomie istotności $\alpha = 0.05$
+
+Istnieje silny liniowy związek między liczbą kopiarek a czasem ich obsługi.
+
+### Test dla parametru $\beta_0$
+
+**Hipotezy:**
+
+$H_0: \beta_0 = 0$ (stały składnik czasu obsługi wynosi 0)
+
+$H_1: \beta_0 \neq 0$ (stały składnik czasu obsługi jest różny od 0)
+
+**Statystyka testowa:**
+
+$T = \frac{\hat{\beta}_0}{s_{\hat{\beta}_0}}$
+
+**Wartość statystyki testowej:** `r round(T_beta0, 4)`
+
+**Rozkład:** $T \sim t_{n-2}$ przy założeniu $H_0$
+
+**p-wartość:** `r round(p_beta0, 4)`
+
+### Wnioski z testu dla parametru $\beta_0$
+
+**Nie ma podstaw do odrzucenia $H_0$** na poziomie istotności $\alpha = 0.05$
+
+Czas obsługi jest w przybliżeniu proporcjonalny do liczby kopiarek, bez istotnego stałego składnika.
+
+## Zadanie 5: Przedziały ufności dla wartości oczekiwanej
+
+### Cel: Wyznaczenie estymatora wartości oczekiwanej czasu obsługi oraz 95% przedziałów ufności dla $k \in \{1, 5, 8, 11, 25, 100\}$
+
+```{r zadanie5, include=FALSE}
+
+# Wartości k dla których liczymy przedziały
+k_values <- c(1, 5, 8, 11, 25, 100)
+
+# Obliczenia ręczne
+E_Y_hat <- beta0 + beta1 * k_values
+
+# Błąd standardowy dla wartości oczekiwanej
+se_EY <- s * sqrt(1/n + (k_values - x_srednia)^2 / SSx)
+
+# Przedziały ufności ręcznie
+t_quant <- qt(0.975, df = n-2)
+CI_EY_lower <- E_Y_hat - t_quant * se_EY
+CI_EY_upper <- E_Y_hat + t_quant * se_EY
+
+wyniki_CI <- data.frame(
+  k = k_values,
+  E_Y = round(E_Y_hat, 2),
+  CI_dol = round(CI_EY_lower, 2),
+  CI_gora = round(CI_EY_upper, 2),
+  Dlugosc = round(CI_EY_upper - CI_EY_lower, 2)
+)
+
+```
+
+### Wzory teoretyczne 
+
+**Estymator wartości oczekiwanej:**
+\[
+\hat{Y}_h = \hat{\beta}_0 + \hat{\beta}_1 X_h
+\]
+
+**Błąd standardowy:**
+\[
+s\{\hat{Y}_h\} = s \sqrt{\frac{1}{n} + \frac{(X_h - \bar{X})^2}{SS_x}}
+\]
+
+**Przedział ufności:**
+\[
+\hat{Y}_h \pm t_{1-\alpha/2, n-2} \cdot s\{\hat{Y}_h\}
+\]
+
+gdzie:
+
+- $s = \sqrt{MSE}$ = `r round(s, 3)`
+
+- $SS_x$ = `r round(SSx, 2)`
+
+- $\bar{X}$ = `r round(x_srednia, 3)`
+
+- $t_{0.975, `r n-2`}$ = `r round(t_quant, 3)`
+
+### Wyniki
+
+Tabela przedstawia **95% przedziały ufności dla wartości oczekiwanej czasu obsługi** E(Y|X) dla różnych liczb kopiarek $k$.
+
+```{r tabela}
+
+kable(wyniki_CI, format = "latex", booktabs = TRUE, align = "c") %>%
+  kable_styling(latex_options = "hold_position", font_size = 9)
+
+```
+
+### Wnioski
+
+1. **Długość przedziału ufności jest najmniejsza** dla $k = 5$ (blisko średniej $\bar{x} = `r round(x_srednia, 2)`$)
+
+2. **Długość przedziału rośnie** w miarę oddalania się od średniej:
+
+  - Dla $k = 8$ (blisko średniej): długość = `r wyniki_CI$Dlugosc[3]`
+  
+  - Dla $k = 25$ (daleko od średniej): długość = `r wyniki_CI$Dlugosc[5]`
+  
+  - Dla $k = 100$: długość = `r wyniki_CI$Dlugosc[6]`
+
+**Konkluzja:** Niepewność estymacji wartości oczekiwanej **rośnie** z odległością wartości zmiennej objaśniającej od średniej. 
+
+## Zadanie 6: Przedziały predykcyjne
+
+### Cel: Wyznaczenie przewidywanego czasu obsługi oraz 95% przedziałów predykcyjnych dla $k \in \{1, 5, 8, 11, 25, 100\}$
+
+```{r zadanie6_obliczenia, include=FALSE}
+
+# Obliczenia ręczne dla przedziałów predykcyjnych
+Y_hat_pred <- beta0 + beta1 * k_values
+
+# Błąd standardowy dla predykcji
+se_pred <- s * sqrt(1 + 1/n + (k_values - x_srednia)^2 / SSx)
+
+# Przedziały predykcyjne ręcznie
+PI_lower <- Y_hat_pred - t_quant * se_pred
+PI_upper <- Y_hat_pred + t_quant * se_pred
+
+wyniki_PI <- data.frame(
+  k = k_values,
+  Y_pred = round(Y_hat_pred, 2),
+  PI_dol = round(PI_lower, 2),
+  PI_gora = round(PI_upper, 2),
+  Dlugosc = round(PI_upper - PI_lower, 2)
+)
+
+```
+
+### Wzory teoretyczne
+
+**Predykcja:**
+\[
+\hat{Y}_{\text{pred}} = \hat{\beta}_0 + \hat{\beta}_1 X_h
+\]
+
+**Błąd standardowy predykcji:**
+\[
+s_{\text{pred}} = s \sqrt{1 + \frac{1}{n} + \frac{(X_h - \bar{X})^2}{SS_x}}
+\]
+
+**Przedział predykcyjny:**
+\[
+\hat{Y}_{\text{pred}} \pm t_{1-\alpha/2, n-2} \cdot s_{\text{pred}}
+\]
+
+gdzie:
+
+- $s = \sqrt{MSE} = `r round(s, 3)`$
+
+- $SS_x = `r round(SSx, 2)`$
+
+- $\bar{X} = `r round(x_srednia, 3)`$
+
+- $t_{0.975, `r n-2`} = `r round(t_quant, 3)`$
+
+### Wyniki
+
+```{r}
+
+kable(wyniki_PI, format = "latex", booktabs = TRUE, align = "c") %>%
+  kable_styling(latex_options = "hold_position", font_size = 9)
+
+```
+
+### Wnioski
+
+1. Długość przedziału predykcyjnego rośnie wraz z odległością od średniej, podobnie jak przedział ufności:
+
+  - Dla $k = 8$ (blisko średniej): długość = `r wyniki_PI$Dlugosc[3]`
+  
+  - Dla $k = 25$ (daleko od średniej): długość = `r wyniki_PI$Dlugosc[5]`
+  
+  - Dla $k = 100$: długość = `r wyniki_PI$Dlugosc[6]`
+
+2. Przedziały predykcyjne są znacznie szersze niż odpowiadające im przedziały ufności
+
+3. Dla $k = 100$ przedział predykcyjny jest **bardzo szeroki**, co wskazuje na dużą niepewność predykcji
+
+4. Przedział predykcyjny uwzględnia zarówno niepewność estymacji parametrów, jak i naturalną zmienność indywidualnych obserwacji wokół wartości oczekiwanej
+
+### Wyjaśnienie różnicy w długościach przedziałów
+
+**Dla wartości bliskich średniej:**
+\[
+\frac{(X_h - \bar{X})^2}{SS_x} \approx 0
+\]
+\[
+s_{\text{pred}} \approx s \sqrt{1 + \frac{1}{n}}, \quad s_{\hat{Y}_h} \approx s \sqrt{\frac{1}{n}}
+\]
+
+Stała $1$ dominuje, więc **różnica względna jest duża**.
+
+**Dla wartości dalekich od średniej:**
+\[
+\frac{(X_h - \bar{X})^2}{SS_x} \gg 1
+\]
+\[
+s_{\text{pred}} \approx s \sqrt{\frac{(X_h - \bar{X})^2}{SS_x}}, \quad s_{\hat{Y}_h} \approx s \sqrt{\frac{(X_h - \bar{X})^2}{SS_x}}
+\]
+Składnik $\frac{(X_h - \bar{X})^2}{SS_x}$ dominuje, więc **różnica względna jest mała**.
+
+```{r, echo = FALSE, results = 'asis'}
+
+cat("\\pagebreak")
+
+```
+
+## Zadanie 7: Porównanie przedziałów ufności dla średniej i predykcji
+
+### Wykres porównawczy przedziałów ufności i predykcyjnych
+
+```{r zadanie6_porownanie_wykres, echo=FALSE}
+
+# Obliczenia ręczne dla przedziałów ufności (dla wszystkich punktów, wcześniej było tylko dla konkretnych x)
+E_Y <- beta0 + beta1 * x
+se_EY <- s * sqrt(1/n + (x - x_srednia)^2 / SSx)
+CI_lower <- E_Y - t_quant * se_EY
+CI_upper <- E_Y + t_quant * se_EY
+
+# Obliczenia ręczne dla przedziałów predykcyjnych (dla wszystkich punktów)
+se_pred <- s * sqrt(1 + 1/n + (x - x_srednia)^2 / SSx)
+PI_lower <- E_Y - t_quant * se_pred
+PI_upper <- E_Y + t_quant * se_pred
+
+# Wykres przedziałów ufności
+wykres_ci <- ggplot() +
+  geom_point(data = dane, aes(x = k, y = czas), color = "steelblue", alpha = 0.7) +
+  geom_line(aes(x = x, y = E_Y), color = "red", linewidth = 1) +
+  geom_ribbon(aes(x = x, ymin = CI_lower, ymax = CI_upper), 
+              alpha = 0.3, fill = "blue") +
+  labs(
+    x = "Liczba kopiarek, k",
+    y = "Czas obsługi [godziny]",
+    title = "95% przedziały ufności"
+  ) +
+  theme_minimal() + 
+  theme(plot.title = element_text(hjust = 0.5))
+
+# Wykres przedziałów predykcyjnych
+wykres_pi <- ggplot() +
+  geom_point(data = dane, aes(x = k, y = czas), color = "steelblue", alpha = 0.7) +
+  geom_line(aes(x = x, y = E_Y), color = "red", linewidth = 1) +
+  geom_ribbon(aes(x = x, ymin = PI_lower, ymax = PI_upper), 
+              alpha = 0.3, fill = "orange") +
+  labs(
+    x = "Liczba kopiarek, k",
+    y = "Czas obsługi [godziny]",
+    title = "95% przedziały predykcyjne"
+  ) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))
+
+# Wyświetlamy oba wykresy obok siebie
+grid.arrange(wykres_ci, wykres_pi, ncol = 2)
+
+# Wykres z oboma przedziałami
+ggplot() +
+  geom_point(data = dane, aes(x = k, y = czas), color = "steelblue", alpha = 0.7, size = 2) +
+  geom_line(aes(x = x, y = E_Y), color = "red", linewidth = 1) +
+  # Przedział predykcyjny (szerszy, z tyłu)
+  geom_ribbon(aes(x = x, ymin = PI_lower, ymax = PI_upper), 
+              alpha = 0.2, fill = "orange") +
+  # Przedział ufności (węższy, na wierzchu)
+  geom_ribbon(aes(x = x, ymin = CI_lower, ymax = CI_upper), 
+              alpha = 0.3, fill = "blue") +
+  labs(
+    x = "Liczba kopiarek, k",
+    y = "Czas obsługi [godziny]",
+    title = "Porównanie przedziałów ufności i predykcyjnych",
+    subtitle = "Niebieski: przedziały ufności | Pomarańczowy: przedziały predykcyjne"
+  ) +
+  theme_minimal() +
+  theme(plot.subtitle = element_text(size = 10, color = "gray40", hjust = 0.5), plot.title = element_text(hjust = 0.5))
+
+```
+### Wyjaśnienie czemu przedziały ufności są zawsze mniejsze niż przedziały predykcyjne
+
+**Ufności**: niepewność tylko co do położenia średniej
+
+**Predykcyjne**: niepewność co do położenia średniej + naturalny rozrzut wokół średniej
+
+Dodatkowa "1" pod pierwiastkiem we wzorze na odchylenie standardowe dla przedziału predykcyjnego to właśnie ten naturalny rozrzut indywidualnych obserwacji - nawet gdybyśmy znali idealnie średnią, pojedyncze pomiary i tak by się różniły.
+
+Naturalny rozrzut wokół średniej to fakt, że nawet przy tym samym X, wartości Y i tak się różnią.
+
+### Przykład dlaczego się różnią
+
+Czynniki które mogą wpływać na tą różnicę np dla naszych kopiarek i czasu ich pracy to:
+
+- Inny technik
+
+- Różny stan kopiarek
+
+- Inne usterki
+
+- Różne warunki pracy
+
+### Naturalny rozrzut a model teoretyczny
+
+\[
+Y = \beta_0 + \beta_1 X + \varepsilon
+\]
+
+gdzie:
+
+$Y$ - zmienna zależna (czas obsługi)
+
+$X$ - zmienna niezależna (liczba kopiarek)
+
+$\beta_0$ - wyraz wolny
+
+$\beta_1$ - współczynnik kierunkowy
+
+$\varepsilon$ - to właśnie ten naturalny rozrzut - losowe odchylenia od średniej
+
+```{r, echo = FALSE, results = 'asis'}
+
+cat("\\pagebreak")
+
+```
+
+## Zadanie 8: Obliczenia mocy testu
+
+### Cel: Obliczenie mocy testu dla hipotezy $H_0: \beta_1 = 0$ przy założonych parametrach
+
+```{r zadanie8_obliczenia, include=FALSE}
+# Zadane parametry
+n_8 <- 40
+sigma2_8 <- 70
+SSX_8 <- 500
+alpha_8 <- 0.05
+beta1_prawdziwe <- 1
+
+# Funkcja obliczająca moc dla danego beta1, ta poprawna z niecentralnym t
+funkcja_mocy_poprawna <- function(beta1, n = 40, sigma2 = 70, SSX = 500, alpha = 0.05) {
+  t_kryt <- qt(1 - alpha/2, df = n - 2)
+  se_beta1 <- sqrt(sigma2 / SSX)
+  delta <- beta1 / se_beta1
+  
+  # Używamy niecentralnego rozkładu t
+  # pt() z ncp (non-centrality parameter) dla niecentralnego t
+  moc_poprawna <- 1 - pt(t_kryt, df = n - 2, ncp = delta) + pt(-t_kryt, df = n - 2, ncp = delta)
+  return(moc_poprawna)
+}
+
+# Funkcja obliczająca moc dla danego beta1, ta z przybliżeniem
+funkcja_mocy_stara <- function(beta1, n = 40, sigma2 = 70, SSX = 500, alpha = 0.05) {
+  t_kryt <- qt(1 - alpha/2, df = n - 2)
+  se_beta1 <- sqrt(sigma2 / SSX)
+  delta <- beta1 / se_beta1
+  
+  # Używamy przybliżenia dla dużych df
+  moc_stara <- 1 - pt(t_kryt - delta, df = n - 2) + pt(-t_kryt - delta, df = n - 2)
+  return(moc_stara)
+}
+
+# Obliczenie mocy dla beta1 = 1 używając poprawnej funkcji i delty jako parametru
+moc_poprawna <- funkcja_mocy_poprawna(beta1 = beta1_prawdziwe, n = n_8, sigma2 = sigma2_8, SSX = SSX_8, alpha = alpha_8)
+
+# Dla porównania - metoda z przybliżeniem dla dużych df
+moc_stara <- funkcja_mocy_stara(beta1 = beta1_prawdziwe, n = n_8, sigma2 = sigma2_8, SSX = SSX_8, alpha = alpha_8)
+
+# Potrzebne do wzorów teoretycznych
+se_beta1_H0 <- sqrt(sigma2_8 / SSX_8)
+t_krytyczny <- qt(1 - alpha_8/2, df = n_8 - 2)
+delta <- beta1_prawdziwe / se_beta1_H0
+
+```
+
+### Formalne określenie funkcji mocy
+
+**Funkcja mocy testu:**
+\[
+\pi(\beta_1) = P(\text{odrzucić } H_0 \mid \beta_1 \text{ jest prawdziwą wartością})
+\]
+
+**Dla testu $H_0: \beta_1 = 0$ vs $H_1: \beta_1 \neq 0$:**
+\[
+\pi(\beta_1) = P\left( \left| T \right| > t_{1-\alpha/2, n-2} \ \middle| \ \beta_1 \right)
+\]
+gdzie $T = \frac{\hat{\beta}_1}{s_{\hat{\beta}_1}} \sim t_{n-2}(\delta)$ z parametrem niecentralności $\delta = \frac{\beta_1}{s_{\hat{\beta}_1}}$
+
+**Rozbijamy na dwa ogony:**
+\[
+\pi(\beta_1) = P(T > t_{1-\alpha/2, n-2} \mid \beta_1) + P(T < -t_{1-\alpha/2, n-2} \mid \beta_1)
+\]
+
+**Używając dystrybuanty niecentralnego rozkładu t:**
+\[
+\pi(\beta_1) = 1 - F_t\left(t_{1-\alpha/2, n-2}; \delta\right) + F_t\left(-t_{1-\alpha/2, n-2}; \delta\right)
+\]
+
+**Podstawiając $\delta = \frac{\beta_1}{s_{\hat{\beta}_1}}$:**
+\[
+\pi(\beta_1) = 1 - F_t\left(t_{1-\alpha/2, n-2}; \frac{\beta_1}{s_{\hat{\beta}_1}}\right) + F_t\left(-t_{1-\alpha/2, n-2}; \frac{\beta_1}{s_{\hat{\beta}_1}}\right)
+\]
+
+gdzie:
+- $F_t(\cdot; \delta)$ - dystrybuanta **niecentralnego** rozkładu t z parametrem niecentralności $\delta$
+- $s_{\hat{\beta}_1} = \sqrt{\frac{\sigma^2}{SS_x}}$
+
+**Obliczenia dla $\beta_1 = 1$:**
+
+1. **Błąd standardowy:**
+\[
+s_{\hat{\beta}_1} = \sqrt{\frac{\sigma^2}{SS_x}} = \sqrt{\frac{70}{500}} = `r round(se_beta1_H0, 3)`
+\]
+
+2. **Wartość krytyczna:**
+\[
+t_{1-\alpha/2, n-2} = t_{0.975, 38} = `r round(t_krytyczny, 3)`
+\]
+
+3. **Parametr niecentralności:**
+\[
+\delta = \frac{\beta_1}{s_{\hat{\beta}_1}} = \frac{1}{`r round(se_beta1_H0, 3)`} = `r round(delta, 3)`
+\]
+
+### Wyniki i interpretacja
+
+**Wynik (poprawny z niecentralnym t):**
+\[
+\pi(1) = 1 - F_t\left(`r round(t_krytyczny, 3)`; `r round(delta, 3)`\right) + F_t\left(-`r round(t_krytyczny, 3)`; `r round(delta, 3)`\right) = `r round(moc_poprawna, 4)`
+\]
+
+**Dla porównania - przybliżenie dla dużych n:**
+\[
+\pi_{\text{approx}}(1) = 1 - F_t\left(`r round(t_krytyczny, 3)` - `r round(delta, 3)`\right) + F_t\left(-`r round(t_krytyczny, 3)` - `r round(delta, 3)`\right) = `r round(moc_stara, 4)`
+\]
+
+**Interpretacja:**
+
+Jeśli prawdziwa wartość $\beta_1 = 1$, to test ma **`r round(moc_poprawna * 100, 1)`% szans** na poprawne wykrycie efektu. Przybliżenie daje podobny wynik (`r round(moc_stara * 100, 1)`%) ze względu na stosunkowo dużą liczbę stopni swobody (38).
+
+**Funkcja mocy informuje nas** jaką siłę ma test do wykrycia efektów różnej wielkości
+
+### Wykres funkcji mocy dla $\beta_1 \in [-2, 2]$
+
+```{r zadanie8_wykres_b, echo=FALSE, results = 'asis'}
+
+# Generujemy wartości beta1 od -2 do 2
+beta1_seq <- seq(-2, 2, length.out = 100)
+
+# sapply stosuje funkcję do każdego elementu wektora
+moc_seq_poprawna <- sapply(beta1_seq, funkcja_mocy_poprawna, n = n_8, sigma2 = sigma2_8, SSX = SSX_8, alpha = alpha_8)
+
+moc_seq_stara <- sapply(beta1_seq, funkcja_mocy_stara, n = n_8, sigma2 = sigma2_8, SSX = SSX_8, alpha = alpha_8)
+
+# Tworzymy data frame do wykresu
+wykres_moc_df_poprawna <- data.frame(beta1 = beta1_seq, moc = moc_seq_poprawna)
+
+wykres_moc_df_stara <- data.frame(beta1 = beta1_seq, moc = moc_seq_stara)
+
+# Wykres funkcji mocy poprawnej
+w1 <- ggplot(wykres_moc_df_poprawna, aes(x = beta1, y = moc)) +
+  geom_line(color = "darkblue", linewidth = 1.2) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "red", alpha = 0.7) +
+  geom_hline(yintercept = alpha_8, linetype = "dashed", color = "gray", alpha = 0.7) +
+  geom_point(aes(x = beta1_prawdziwe, y = moc_poprawna), color = "darkgreen", size = 3) +
+  
+  # annotate służy do dawania notki na wykres w sensie np chcieliśmy napis nad naszym punktem oznaczającym moc testu dla beta1 rowne 1
+  # więc w miejsce punktu dawalibyśmy napis ale przesunęliśmy go trochę do góry tak żeby nie wchodził na sam punkt i wszystko było widoczne
+  annotate("text", x = beta1_prawdziwe, y = moc_poprawna + 0.05, 
+           label = paste0("\u03C0(1)", " = ", round(moc_poprawna, 4)), # expression nie wykona kodu wewnątrz, a bquote już tak, ale w label
+           # musi byc obiekt typu expression jezeli juz tak piszemy bo inaczej blad bedzie
+           color = "darkgreen", size = 3.5) + 
+  labs(
+    x = expression(beta[1]),
+    y = expression(pi(beta[1])),
+    title = expression("Funkcja mocy testu" ~ H[0]: ~ beta[1] == 0),
+    subtitle = expression(paste("n = 40, ", sigma^2, " = 70, SSX = 500, ", alpha, " = 0.05"))
+  ) +
+  theme_minimal() +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, by = 0.2)) +
+  scale_x_continuous(breaks = seq(-2, 2, by = 0.5)) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    plot.subtitle = element_text(hjust = 0.5, color = "gray40")
+  )
+
+w2 <- ggplot(wykres_moc_df_stara, aes(x = beta1, y = moc)) +
+  geom_line(color = "darkblue", linewidth = 1.2) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "red", alpha = 0.7) +
+  geom_hline(yintercept = alpha_8, linetype = "dashed", color = "gray", alpha = 0.7) +
+  geom_point(aes(x = beta1_prawdziwe, y = moc_stara), color = "darkgreen", size = 3) +
+  
+  # annotate służy do dawania notki na wykres w sensie np chcieliśmy napis nad naszym punktem oznaczającym moc testu dla beta1 rowne 1
+  # więc w miejsce punktu dawalibyśmy napis ale przesunęliśmy go trochę do góry tak żeby nie wchodził na sam punkt i wszystko było widoczne
+  annotate("text", x = beta1_prawdziwe, y = moc_stara + 0.05, 
+           label = paste0("\u03C0(1)", " = ", round(moc_stara, 4)), # expression nie wykona kodu wewnątrz, a bquote już tak, ale w label
+           # musi byc obiekt typu expression jezeli juz tak piszemy bo inaczej blad bedzie
+           color = "darkgreen", size = 3.5) + 
+  labs(
+    x = expression(beta[1]),
+    y = expression(pi(beta[1])),
+    title = expression("Funkcja mocy testu" ~ H[0]: ~ beta[1] == 0),
+    subtitle = expression(paste("n = 40, ", sigma^2, " = 70, SSX = 500, ", alpha, " = 0.05"))
+  ) +
+  theme_minimal() +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, by = 0.2)) +
+  scale_x_continuous(breaks = seq(-2, 2, by = 0.5)) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    plot.subtitle = element_text(hjust = 0.5, color = "gray40")
+  )
+
+grid.arrange(w1, w2, ncol = 2)
+
+```
+
+### Podsumowanie wykresów
+
+**Wnioski z porównania funkcji mocy:**
+
+1. **Funkcja mocy jest symetryczna** względem $\beta_1 = 0$
+
+2. **Minimum funkcji** znajduje się w $\beta_1 = 0$, gdzie $\pi(0) = \alpha = 0.05$
+
+3. **Moc rośnie** wraz ze wzrostem $|\beta_1|$:
+
+   - Dla $|\beta_1| < 0.5$: moc < 0.2 (niska szansa wykrycia małych efektów)
+   
+   - Dla $|\beta_1| \approx 1$: moc $\approx$ `r round(moc_poprawna, 2)` (dobra szansa wykrycia średnich efektów)
+   
+   - Dla $|\beta_1| > 1.5$: moc > 0.9 (wysoka szansa wykrycia dużych efektów)
+   
+4. **Oba podejścia** (poprawne i przybliżone) dają **bardzo podobne wyniki** ze względu na dużą liczbę stopni swobody ($df = 38$)
+
+### Porównanie mocy dla różnych wariancji
+
+```{r zadanie8_c, echo=FALSE}
+# Funkcja mocy dla różnych sigma2
+sigma2_120 <- 120
+
+# Obliczenia mocy dla sigma2 = 120
+moc_sigma2_120 <- funkcja_mocy_poprawna(beta1 = beta1_prawdziwe, n = n_8, sigma2 = sigma2_120, SSX = SSX_8, alpha = alpha_8)
+
+# Obliczenia dla sigma2 = 70 dla porównania
+moc_sigma2_70 <- moc_poprawna
+
+# Wykres porównawczy dla różnych sigma2
+beta1_seq <- seq(-2, 2, length.out = 100)
+moc_seq_70 <- sapply(beta1_seq, funkcja_mocy_poprawna, n = n_8, sigma2 = sigma2_8, SSX = SSX_8, alpha = alpha_8)
+moc_seq_120 <- sapply(beta1_seq, funkcja_mocy_poprawna, n = n_8, sigma2 = sigma2_120, SSX = SSX_8, alpha = alpha_8)
+
+# Tworzymy data frame
+wykres_porownanie <- data.frame(
+  beta1 = rep(beta1_seq, 2),
+  moc = c(moc_seq_70, moc_seq_120),
+  sigma2 = factor(rep(c("70", "120"), each = 100))
+)
+
+# Wykres porównawczy
+ggplot(wykres_porownanie, aes(x = beta1, y = moc, color = sigma2, linetype = sigma2)) +
+  geom_line(linewidth = 1.2) +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "red", alpha = 0.5) +
+  geom_hline(yintercept = alpha_8, linetype = "dashed", color = "gray", alpha = 0.5) +
+  labs(
+    x = expression(beta[1]),
+    y = expression(pi(beta[1])),
+    title = "Wpływ wariancji na moc testu",
+    subtitle = expression(paste("Porównanie dla ", sigma^2, " = 70 i ", sigma^2, " = 120")),
+    color = expression(sigma^2),
+    linetype = expression(sigma^2)
+  ) +
+  scale_color_manual(values = c("70" = "darkblue", "120" = "darkorange")) +
+  scale_linetype_manual(values = c("70" = "solid", "120" = "dashed")) +
+  theme_minimal() +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, by = 0.2)) +
+  scale_x_continuous(breaks = seq(-2, 2, by = 0.5)) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    plot.subtitle = element_text(hjust = 0.5, color = "gray40"),
+    legend.position = "bottom"
+  )
+
+```
+### Wyniki 
+
+Dla $\sigma^2 = 70$: $\pi(1) = `r round(moc_sigma2_70, 4)`$
+
+Dla $\sigma^2 = 120$: $\pi(1) = `r round(moc_sigma2_120, 4)`$
+
+Interpretacja:
+
+- Większa wariancja ($\sigma^2$) zmniejsza moc testu
+
+- Dla $\sigma^2 = 120$ moc jest niższa o około `r round((moc_sigma2_70 - moc_sigma2_120) * 100, 1)`% w porównaniu do $\sigma^2 = 70$
+
+- Przyczyna: Większa wariancja zwiększa błąd standardowy estymatora $\hat{\beta}_1$, utrudniając wykrycie efektu
+
+- Wniosek praktyczny: Redukcja wariancji błędu (poprzez lepszy model, precyzyjniejsze pomiary) zwiększa moc testu
+
+```{r, echo = FALSE, results = 'asis'}
+
+cat("\\pagebreak")
+
+```
+
+## Zadanie 9: Symulacja testu istotności parametru $\beta_1$
+
+### Cel: Badanie własności testu $H_0: \beta_1 = 0$ w warunkach naruszenia założenia normalności błędów
+
+### Teoria
+
+Test $t$ w modelu regresji liniowej:
+\[
+T = \frac{\hat{\beta}_1}{s_{\hat{\beta}_1}} \sim t_{n-2} \quad \text{przy założeniu } H_0 \text{ i } \epsilon_i \sim N(0, \sigma^2)
+\]
+
+Celem symulacji jest sprawdzenie:
+
+1. **Błąd I rodzaju:** Czy $P(\text{odrzucenia } H_0 | H_0 \text{ prawdziwa}) \approx \alpha$ dla różnych rozkładów $\epsilon$?
+
+2. **Moc testu:** Czy empiryczna(uzyskana z danych) moc zgadza się z teoretyczną obliczoną przy założeniu normalności?
+
+```{r zadanie9_setup, include=FALSE}
+
+# Parametry symulacji
+n <- 200       # liczba obserwacji
+m <- 1000      # liczba powtórzeń Monte Carlo
+
+# Generowanie X raz dla wszystkich symulacji (wspólne dla wszystkich scenariuszy)
+Sigma <- (1/500) * diag(n)
+X <- mvrnorm(1, mu = rep(0, n), Sigma = Sigma) # mvrnorm(ile wektorów generuje, wektor mu, macierz Sigma)
+
+# Funkcja wykonująca symulację dla danego scenariusza
+symuluj_scenariusz <- function(beta1_true, rozklad_epsilon, X, n, m) {
+  odrzucenia <- numeric(m)
+  
+  for (i in 1:m) {
+    # Generowanie szumu zgodnie z rozkładem
+    if (rozklad_epsilon == "normalny") {
+      epsilon <- rnorm(n)
+    } else if (rozklad_epsilon == "wykladniczy") {
+      epsilon <- rexp(n) - 1  # Exp(1) wycentrowany 
+    } else if (rozklad_epsilon == "logistyczny") {
+      epsilon <- rlogis(n, location = 0, scale = 1) # Logistyczny ma parametry mi, scale gdzie Var = (scale^2 * pi^2)/3  
+    }
+    
+    # Generowanie Y
+    Y <- 5 + beta1_true * X + epsilon
+    
+    # Test H0: beta1 = 0
+    model <- lm(Y ~ X)
+    p_value <- summary(model)$coefficients[2, 4]
+    odrzucenia[i] <- (p_value < 0.05) # wektor TRUE/FALSE będzie z tego ten nasz odrzucenia
+  }
+  
+  return(mean(odrzucenia)) # Prawdopodobienstwo odrzucenia H0
+  
+  # W zależności od naszego beta1 jest to moc testu bądź prawdopodobienstwo popełnienia błędu I rodzaju
+  # Dla beta1 = 0, mean(odrzucenia) ~ 0.05 => błąd I rodzaju (powinniśmy odrzucać w 5%), Jeśli > 0.05 => test odrzuca za często.
+  # Dla beta1 = 2, mean(odrzucenia) ~ 0.89 => moc testu (w 89% wykrywa efekt), Im wyższe => lepsza moc testu (prawdopodobieństwo odrzucenia   H0 gdy jest fałszywa)  
+}
+
+# Obliczenie teoretycznej mocy POPRAWNE
+# SSX = n * Var(X) = 200 * (1/500) = 0.4
+SSX_teor <- n * (1/500)  # Var(X) = 1/500
+se_beta1_teor <- sqrt(1 / SSX_teor)  # sigma^2 = 1
+delta_teor <- 2 / se_beta1_teor
+moc_teor_normal <- 1 - pt(qt(0.975, df = n-2), df = n-2, ncp = delta_teor) + 
+             pt(-qt(0.975, df = n-2), df = n-2, ncp = delta_teor)
+
+```
+
+### Wyniki wszystkich scenariuszy
+
+**Część a:** $\beta_1 = 0$, $\epsilon \sim N(0, 1)$ założenia testu spełnione
+
+```{r}
+
+p_emp_a <- symuluj_scenariusz(beta1_true = 0, rozklad_epsilon = "normalny", X = X, n = n, m = m)
+
+```
+
+*Wyniki:*
+
+Teoretycznie (poziom istotności): $\alpha = 0.05$
+
+Empirycznie: $\hat{\alpha} = `r round(p_emp_a, 4)`$
+
+**Część b:** $\beta_1 = 0$, $\epsilon \sim \text{Exp}(1)$ wycentrowane
+Naruszenie założenia: błędy mają rozkład wykładniczy (skośny).
+
+```{r}
+
+p_emp_b <- symuluj_scenariusz(beta1_true = 0, rozklad_epsilon = "wykladniczy", X = X, n = n, m = m)
+
+```
+
+*Wyniki:*
+
+Przy założeniu normalności: $\alpha = 0.05$
+
+Empirycznie: $\hat{\alpha} = `r round(p_emp_b, 4)`$
+
+**Część c:** $\beta_1 = 0$, $\epsilon \sim L(0, 1)$
+Naruszenie założenia: błędy mają rozkład logistyczny (cięższe ogony niż normalny).
+
+```{r}
+
+p_emp_c <- symuluj_scenariusz(beta1_true = 0, rozklad_epsilon = "logistyczny", X = X, n = n, m = m)
+
+```
+
+*Wyniki:*
+
+Przy założeniu normalności: $\alpha = 0.05$
+
+Empirycznie: $\hat{\alpha} = `r round(p_emp_c, 4)`$
+
+**Część d:** $\beta_1 = 2$, $\epsilon \sim N(0, 1)$
+Scenariusz referencyjny dla mocy - założenia spełnione.
+
+```{r}
+
+p_emp_d <- symuluj_scenariusz(beta1_true = 2, rozklad_epsilon = "normalny", X = X, n = n, m = m)
+
+```
+
+*Wyniki:*
+
+Teoretyczna moc: $\pi(2) \approx `r round(moc_teor_normal, 4)`$
+
+Empiryczna moc: $\hat{\pi}(2) = `r round(p_emp_d, 4)`$
+
+**Część e:** $\beta_1 = 2$, $\epsilon \sim \text{Exp}(1)$ wycentrowane
+
+```{r}
+
+p_emp_e <- symuluj_scenariusz(beta1_true = 2, rozklad_epsilon = "wykladniczy", X = X, n = n, m = m)
+
+```
+
+*Wyniki:*
+
+Teoretyczna moc (przy zał. normalności): $\pi(2) \approx `r round(moc_teor_normal, 4)`$
+
+Empiryczna moc: $\hat{\pi}(2) = `r round(p_emp_e, 4)`$
+
+**Część f:** $\beta_1 = 2$, $\epsilon \sim L(0, 1)$
+
+```{r}
+
+p_emp_f <- symuluj_scenariusz(beta1_true = 2, rozklad_epsilon = "logistyczny", X = X, n = n, m = m)
+
+```
+
+*Wyniki:*
+
+Teoretyczna moc (przy zał. normalności): $\pi(2) \approx `r round(moc_teor_normal, 4)`$
+
+Empiryczna moc: $\hat{\pi}(2) = `r round(p_emp_f, 4)`$
+
+```{r zadanie9_tabela, echo=FALSE}
+
+tabela_podsumowanie <- data.frame(
+  "Część" = c("a", "b", "c", "d", "e", "f"),
+  "beta1" = c(0, 0, 0, 2, 2, 2),
+  "Rozkład_epsilon" = c("N(0,1)", "Exp(1)", "L(0,1)", "N(0,1)", "Exp(1)", "L(0,1)"),
+  "Teoretyczne" = c(
+  "0.0500", "0.0500", "0.0500", 
+  sprintf("%.4f", round(moc_teor_normal, 4)), 
+  sprintf("%.4f", round(moc_teor_normal, 4)), 
+  sprintf("%.4f", round(moc_teor_normal, 4))
+),
+  "Empiryczne" = c(
+    sprintf("%.4f", round(p_emp_a, 4)),
+    sprintf("%.4f", round(p_emp_b, 4)),
+    sprintf("%.4f", round(p_emp_c, 4)),
+    sprintf("%.4f", round(p_emp_d, 4)),
+    sprintf("%.4f", round(p_emp_e, 4)),
+    sprintf("%.4f", round(p_emp_f, 4))
+  ),
+  "Różnica" = c(
+    sprintf("%.4f", round(p_emp_a - 0.05, 4)),
+    sprintf("%.4f", round(p_emp_b - 0.05, 4)),
+    sprintf("%.4f", round(p_emp_c - 0.05, 4)),
+    sprintf("%.4f", round(p_emp_d - moc_teor_normal, 4)),
+    sprintf("%.4f", round(p_emp_e - moc_teor_normal, 4)),
+    sprintf("%.4f", round(p_emp_f - moc_teor_normal, 4))
+  )
+)
+
+kable(tabela_podsumowanie, format = "latex", booktabs = TRUE, align = "c",
+      caption = "Porównanie teoretycznych i empirycznych prawdopodobieństw odrzucenia H0",
+      escape = TRUE) %>%
+  kable_styling(latex_options = "hold_position", font_size = 9) %>%
+  row_spec(1:3, background = "#f0f8ff") %>%
+  row_spec(4:6, background = "#fff0f5") %>%
+  add_header_above(c(" " = 1, "Parametr" = 1, "Rozkład błędu" = 1, "Wyniki" = 3))
+
+```
+
+### Wnioski
+
+1. Błąd I rodzaju: Empiryczne poziomy istotności (`r round(p_emp_a, 3)`, `r round(p_emp_b, 3)`, `r round(p_emp_c, 3)`) są bliskie teoretycznemu $\alpha = 0.05$, co wskazuje na odporność testu t na naruszenie normalności.
+
+2. Moc testu: Teoretyczna moc $\pi(2) \approx `r round(moc_teor_normal, 3)`$ jest znacznie niższa niż 1. Empiryczne moce (`r round(p_emp_d, 3)`, `r round(p_emp_e, 3)`, `r round(p_emp_f, 3)`) są zbliżone do teoretycznej.
+
+3. Przyczyna niskiej mocy: SSX = 0.4 jest małe, co powoduje duży błąd standardowy $\hat{\beta}_1$ i niską moc wykrycia efektu $\beta_1 = 2$.
+
+4. Test t jest asymptotycznie odporny: dzięki Centralnemu Twierdzeniu Granicznemu, dla dużych $n$ test działa poprawnie nawet przy nienormalnych błędach.
+
+```{r, echo = FALSE, results = 'asis'}
+
+cat("\\pagebreak")
+
+```
+
+# Zadania teoretyczne
+
+Zamieszczone skany na stronach poniżej przedstawiają zadania teoretyczne z listy 2.
+
+![](images/Skan2,2.jpg){width="650" height="850"}
+
+![](images/Skan2,1.jpg){width="650" height="850"}
+
+
+

@@ -1,0 +1,464 @@
+---
+title: "Raport 1 modele liniowe"
+author: "Maximilian Rudnik"
+date: "`r Sys.Date()`"
+output: 
+  pdf_document:
+    toc: TRUE # Spis treści - automatyczny na początku dokumentu
+    toc_depth: 3 # Głębokość spisu - pokazuje do poziomu ### (3 hash)
+    number_sections: TRUE # Automatyczne numerowanie sekcji: 1, 1.1, 1.1.1
+# output: 
+#   pdf_document:
+#     latex_engine: xelatex to mi ominelo problemy z literami niektorymi dziwnymi jak by cos sie walilo
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE, # Pokazuj kod R w finalnym PDF, ale to globalne można też ustawić lokalnie w określonym chunku, żeby akurat ten nie pokazywał i odwrotnie też
+  warning = FALSE, # Ukryj warningi (żeby nie psuły wyglądu)
+  message = FALSE, # Ukryj komunikaty (np. "Loading package...")
+  fig.align = "center", # Wyrównaj wykresy do środka
+  fig.width = 7, # Szerokość wykresów w calach
+  fig.height = 5, # Wysokość wykresów w calach
+  fig.pos = "H" # Pozycjonowanie wykresów: H = "Here" (nie pływaj)
+)
+
+library(dplyr)
+library(ggplot2)
+library(tidyr)
+
+```
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+
+```
+
+# Wstęp
+
+Niniejszy raport przedstawia rozwiązania zadań z listy 1 z modeli liniowych.
+
+![](%22D:\R_studia\modele%20liniowe\sigma_obrazek_modele_liniowe.png%22)
+
+## Krótka informacja
+
+W raporcie zastosowałem komendę set.seed(12), żeby czytelnik mógł widzieć te same dane co ja, co za tym idzie wykresy oraz podzielać moje konkluzje.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+
+```
+
+# Rozwiązania zadań
+
+## Zadanie 1
+
+Generujemy 1000 wektorów losowych z rozkładu dwuwymiarowego normalnego N(0, I 2x2) i patrzymy jak wyglądają na płaszczyźnie.
+
+```{r, echo = FALSE}
+
+set.seed(12)
+
+X <- matrix(rnorm(2000), ncol = 2)
+X_df <- data.frame(X)
+colnames(X_df) <- c("X1", "X2")
+
+ggplot(X_df, aes(x = X1, y = X2)) + geom_point(alpha = 0.5, size = 0.8, color = "blue") +
+  coord_fixed(ratio = 1) + labs(title = "Chmura punktów z N(0, I 2x2)", X = "X1", Y = "Y1") +
+  theme_minimal() + theme(plot.title = element_text(hjust = 0.5))
+
+```
+
+### Wnioski z zad 1
+
+Nasza wygenerowana chmura punktów jest symetryczna względem początku układu współrzędnych i ma kształt okręgu
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+
+```
+
+## Zadanie 2
+
+Wyznaczamy przekształcenia liniowe, które przekształcają chmurę punktów wygenerowanych w zadaniu 1 w chmurę z rozkładu N(mi, Sigma), gdzie mu = (4, 2) wektor, a Sigma = (1, p, p, 1) macierz 2x2
+
+```{r, echo = FALSE}
+
+rho_list <- list(0.5, -0.5, 0.9, -0.9)
+mu <- c(4, 2)
+
+przeksztalcenie <- function(rho, mu, X){
+  M <- matrix(c(1, rho, rho, 1), ncol = 2)
+  PDP <- eigen(M)
+  A <- PDP$vectors %*% diag(sqrt(PDP$values)) #P*sqrt(D)
+  Y <- t(A%*%t(X) + mu)
+  Y_df <- data.frame(Y)
+  colnames(Y_df) <- c("Y1", "Y2")
+  Y_df$rho <- rho
+  
+  dlugosc <- 3 # bo wyglada ladnie dla 3, nie psuje wykresu az tak
+  os1_start <- mu - PDP$vectors[,1] * sqrt(PDP$values[1]) * dlugosc # P[,1] bierze wszystkie wiersze i 1 kolumne z maczierzy P czyli doslownie 1 wektor wlasny z macierzy P
+  os1_end <- mu + PDP$vectors[,1] * sqrt(PDP$values[1]) * dlugosc
+  os2_start <- mu - PDP$vectors[,2] * sqrt(PDP$values[2]) * dlugosc  
+  os2_end <- mu + PDP$vectors[,2] * sqrt(PDP$values[2]) * dlugosc
+  
+  osie_df <- data.frame(
+    x_start = c(os1_start[1], os2_start[1]),
+    y_start = c(os1_start[2], os2_start[2]), 
+    x_end = c(os1_end[1], os2_end[1]),
+    y_end = c(os1_end[2], os2_end[2]),
+    os = c("Oś 1", "Oś 2"),
+    rho = rho
+  )
+  
+  return(list(punkty = Y_df, osie = osie_df))
+}
+
+dane_lista <- list()
+
+osie_lista <- list()
+
+for (rho in rho_list){
+  wynik <- przeksztalcenie(rho, mu, X) # samo character(rho zwracałoby pusty character o długości rho
+  # więc za pomocą as. mówimy temu rho że od teraz jest on typem zmiennej który piszemy po as. w tym przypadku characterem
+  # to po to że potem facet wrap bedzie w ggplocie potrzebowal unikalnych characterow w kolumnie brac i rozporzadzac je na wykresy
+  dane_lista[[as.character(rho)]] <- wynik$punkty
+  osie_lista[[as.character(rho)]] <- wynik$osie
+}
+
+dane_wszystkie <- bind_rows(dane_lista)
+
+osie_wszystkie <- bind_rows(osie_lista)
+
+rysowanie <- function(dane, osie){
+  ggplot(dane, aes(x = Y1, y = Y2)) + 
+    geom_point(alpha = 0.4, size = 0.6, color = "darkred") +
+    geom_segment(data = osie, aes(x = x_start, y = y_start, xend = x_end, yend = y_end, color = os), linewidth = 1) +
+    geom_point(aes(x = mu[1], y = mu[2]), color = "yellow", shape = 4, size = 3, stroke = 2) +
+    facet_wrap(~ rho, ncol = 2) +
+    labs(title = "Transformacja do N(mu, Sigma) z osiami symetrii", 
+         subtitle = "Linie pokazują kierunki głównych osi kowariancji", 
+         x = "Y1", y = "Y2",
+         color = "Oś symetrii") + 
+    theme_minimal() + 
+    theme(plot.title = element_text(hjust = 0.5), plot.subtitle = element_text(hjust = 0.5)) +
+    scale_color_manual(values = c("Oś 1" = "blue", "Oś 2" = "green"))
+}
+
+rysowanie(dane_wszystkie, osie_wszystkie)
+
+```
+
+### Wnioski z zad 2
+
+1.  Możemy zaobserwować, że:
+
+-   Dla rho \> 0 chmura jest rozciągnięta wzdłuż linii y = x
+
+-   Dla rho \< 0 chmura jest rozciągnięta wzdłuż linii y = -x
+
+-   Im większe \|rho\| tym bardziej eliptyczny kształt chmury zamiast rozłożysty
+
+2.  Krótko co wiemy z osi symetrii chmur:
+
+-   Oś 1 pokazuje kierunek, w którym punkty są najbardziej rozciągnięte (u nas kierunek największej wariancji)
+
+-   Oś 2 pokazuje kierunek, w którym punkty są najbardziej ściśnięte (u nas kierunek najmniejszej wariancji)
+
+## Zadanie 3
+
+Wyznaczamy przekształcenia liniowe, które przekształcają chmurę punktów z zadania 1 w chmurę z rozkładu N(mu, Sigma), gdzie mu = (4, 2), a Sigma = (sigma\^2, 0, 0, 1) dla sigma należącego do zbioru {3, 4}.
+
+```{r, echo = FALSE}
+
+sigma_list <- list(3, 4)
+mu <- c(4, 2)
+
+# kiedy mnożymy przez sigma, to wariancja automatycznie robi się sigma^2, bo my chcemy zeby w tej macierzy Sigma byla wyliczona juz
+# wariancja Y1 ktora ma byc rowna sigma^2 i wyliczona wariancja Y2 ktora ma byc rowna 1, na diagonalu, no i mamy podane sigmy wiec jak przemnozymy
+# cala zmienna losowa w sensie u nas to cala kolumne macierzy X przez sigma no to co mamy, a no mamy to:
+# Y1 = sigma * X1, Var(Y1) = Var(sigma * X1) = sigma^2 * Var(X1) = sigma^2 * 1 = sigma^2 dziala to jest jak dopasowywanie puzzli
+
+przeksztalcenie_sigma <- function(sigma, mu, X){
+  # Przekształcenie: Y = X * diag(sigma, 1) + mu
+  A <- diag(c(sigma, 1))
+  Y <- t(A%*%t(X) + mu) # czyli ten nasz Y to sa nasze dane po przeksztalceniu i juz maja rozklad N(mu, Sigma) gdzie Sigma to maciez (sigma kwadrat, 0, 0, 1) 2x2
+  
+  Y_df <- data.frame(Y)
+  colnames(Y_df) <- c("Y1", "Y2")
+  Y_df$sigma <- as.factor(sigma) # factor to kategorie z porzadkiem a character to dowolny text, z characterem tez by dzialalo w facet_wrap w        # ggplot no ale factor jest ladniej i estetyczniej i chyba lepiej dziala aleto idk, no i oczywiscie dodajemy kolumne w ktorej mowimy jakie
+  # jest sigma no bo beda dwa rozne cn
+  
+  return(Y_df)
+}
+
+  dane_sigma_lista <- list()
+for (sigma in sigma_list){
+  dane_sigma_lista[[as.character(sigma)]] <- przeksztalcenie_sigma(sigma, mu, X)
+}
+
+dane_sigma <- bind_rows(dane_sigma_lista) # bind_rows jest sprytny i ma wywalone na klucze tylko bierze wartosci wszystkich kluczy, ktore sa u nas # data.frameami i laczy je w jednego masywnego datra.framea 
+
+ggplot(dane_sigma, aes(x = Y1, y = Y2)) + 
+  geom_point(alpha = 0.4, size = 0.6, color = "purple") +
+  geom_point(aes(x = mu[1], y = mu[2]), color = "yellow", shape = 4, size = 3, stroke = 2) +
+  facet_wrap(~ sigma, ncol = 2, labeller = labeller(sigma = function(x) paste("sigma =", x))) + # dla każdej wartości w kolumnie facetów stosuje     # funkcję żeby stworzyć etykietę, i dzial to tak ze bierzemy najpierw f(3) czyli wklejamy "sigma =" i dopisujemy wartos argumentu funkcji czyli 3
+  
+  coord_fixed(ratio = 1) + # bardzo wazne sluzy do wymuszania tej samej skali w sensie jedna jednostka na wykresie bedzie taka sama jak na tym       # drugim co preventuje przed znieksztaucaniem efektu koncowego ksztaltu wykresu
+  
+  labs(title = "Transformacja z różnymi wariancjami", subtitle = "Sigma = (sigma^2, 0, 0, 1) 2x2", x = "Y1", y = "Y2") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5), plot.subtitle = element_text(hjust = 0.5))
+
+```
+
+### Wnioski z zad 3
+
+1.  Im większe sigma, tym bardziej chmura punktów jest rozciągnięta wzdłuż osi X1 (poziomo):
+
+-   Dla sigma = 3: chmura jest 3 razy szersza niż wysoka
+
+-   Dla sigma = 4: chmura jest 4 razy szersza niż wysoka
+
+2.  Zachowanie drugiej zmiennej:
+
+-   Druga zmienna (Y2) zachowuje stałą wariancję = 1 niezależnie od wartości sigma
+
+-   Rozkład wzdłuż osi Y2 pozostaje niezmieniony
+
+3.  Brak korelacji:
+
+-   Punkty są rozłożone równomiernie, bez widocznego nachylenia, co potwierdzają zerowe kowariancje w macierzy Sigma
+
+4.  Położenie środka:
+
+-   Środek chmury punktów znajduje się w punkcie mu = (4, 2) dla obu wartości sigma
+
+-   Transformacja wpływa tylko na rozproszenie, nie na średnią
+
+*Wniosek ogólny*: Zmiana wariancji tylko jednej zmiennej powoduje rozciągnięcie chmury punktów wyłącznie wzdłuż odpowiadającej jej osi, przy zachowaniu położenia środka i braku korelacji między zmiennymi.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+
+```
+
+## Zadanie 4
+
+### Funkcja Choleskiego
+
+Własnoręcznie napisana funkcja Choleskiego:
+
+```{r, echo = TRUE}
+
+rozklad_choleskiego <- function(macierz){
+  n <- nrow(macierz)
+  L <- matrix(0, n, n)
+  for(i in 1:n){
+    for(j in 1:i){
+      if(i == j){ 
+        L[i,i] <- sqrt(macierz[i,i] - sum(L[i,1:(i-1)]^2))} 
+      else{
+        L[i,j] <- (macierz[i,j] - sum(L[i,1:(j-1)] * L[j,1:(j-1)])) / L[j,j] 
+      }
+    }
+  }
+  return(t(L))
+}
+
+```
+
+Sprawdzimy czy działa tak jak funkcja chol() wbudowana w R, ponieważ powinna, więc porównamy wyniki obu funkcji dla tych samych macierzy.
+
+```{r, echo = TRUE}
+
+# Przykład 1: Prosta macierz 2x2
+A1 <- matrix(c(4, 2, 2, 5), nrow = 2)
+print(A1)
+
+rozklad_choleskiego(A1)
+
+chol(A1)
+
+```
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+
+```
+
+```{r, echo=TRUE}
+# Przykład 2: Macierz 3x3
+A2 <- matrix(c(9, 3, 3, 
+               3, 10, 5, 
+               3, 5, 12), nrow = 3)
+
+print(A2)
+
+rozklad_choleskiego(A2)
+
+chol(A2)
+
+```
+
+*Obserwacje*
+
+Ręcznie implementowana funkcja choleskiego daje nam takie same wyniki, co wbudowana funkcja chol(), dla tych samych macierzy.
+Struktura górnotrójkątnej macierzy, którą zwraca chol() jest zachowana, więc wszystko jest na swoim miejscu.
+
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+
+```
+
+a)  Generujemy 1000 wektorów z rozkładu N(0, I 100×100)\
+b)  Wyznaczamy macierz A tak, aby Xtylda = XA miała rozkład N(0, Sigma)\
+c)  Weryfikujemy wyniki
+
+```{r, echo = FALSE}
+
+# set.seed(872383) dla tego juz normalnie pokazuje wokol wartosci oczekiwanej te srednia wiec to kwestia danych moim zdaniem ze srednio estymuje
+
+# a)
+set.seed(12)
+n <- 1000
+d <- 100
+X100 <- matrix(rnorm(n * d), ncol = d)
+
+# Funkcja Choleskiego 
+rozklad_choleskiego <- function(macierz) {
+  n <- nrow(macierz)
+  L <- matrix(0, n, n) # macierz ktora jest analogiczna do A z poprzednich zadan
+  
+  for(i in 1:n) {
+    for(j in 1:i) {
+      if(i == j) { # wspolrzedna i == j czyli jestesmy na diagonalu
+        L[i,i] <- sqrt(macierz[i,i] - sum(L[i,1:(i-1)]^2)) # od wariancji odejmij wszystkie kwadraty elementów które już obliczyłeś w tym wierszu,         # i weź pierwiastek
+      } else { # wszedzie tylko nie na diagonalu
+        L[i,j] <- (macierz[i,j] - sum(L[i,1:(j-1)] * L[j,1:(j-1)])) / L[j,j] # od kowariancji odejmij iloczyny odpowiadających elementów, i podziel         # przez element diagonalny
+      }
+    }
+  }
+  return(L) # w skrócie rozkład choleskiego zwraca nam L ale my potrzebujemy t(L) jeżeli piszemy Xtylda <- XA gdzie A to wlasnie to t(L)
+}
+
+# b) Transformacja macierzy Sigma
+SIGMA <- matrix(0.9, nrow = d, ncol = d)
+diag(SIGMA) <- 1 # no i tera mamy przygotowana macierz Sigma i essa, bo on tam zastepuje na diagonalu macierzy samych 0.9 wszedzie daje 1 na diag
+
+L <- rozklad_choleskiego(SIGMA) # robimy to samo co w zad2, zad3 tylko tym razem rozkladem choleskiego ktory sami napisalismy
+Xtylda <- X100 %*% t(L) # lub tez jak w poprzednich zadaniach t(L %*% t(X))
+
+# c) Wykresy
+
+# Funkcja do rysowania histogramu
+rysuj_histogram <- function(dane, tytul, kolor) {
+  df <- data.frame(wartosc = dane) # fun fact jakbysmy za dane pizgneli mu macierz to zrobilby data.frame o tylu kolumnach ile kolumn ma macierz i
+  # ponazywalby je wartosc1, wartosc2, ... , wartoscn zalezy ile kolumna ma macierz, ale my mu damy wektor
+  ggplot(df, aes(x = wartosc)) +
+    geom_histogram(fill = kolor, bins = 20, color = "black") +
+    labs(title = tytul, x = "Wartość", y = "Liczba") +
+    theme_minimal() + theme(plot.title = element_text(hjust = 0.5))
+}
+
+# Funkcja do rysowania punktow
+rysuj_punkty <- function(X1, X2, tytul) {
+  df <- data.frame(X1 = X1, X2 = X2)
+  ggplot(df, aes(x = X1, y = X2)) +
+    geom_point(alpha = 0.5, color = "blue") +
+    coord_fixed() +
+    labs(title = tytul, x = "X1", y = "X2") +
+    theme_minimal() + theme(plot.title = element_text(hjust = 0.5))
+}
+
+# Obliczanie zachcianek
+srednie <- colMeans(Xtylda) # wektor srednich z kolumn macierzy Xtylda
+wariancje <- apply(Xtylda, 2, var) # 2 tzn wzgledem kolumn zrob wariancje ze wszystkich obserwacji w nich i zwroc wektor wynikow
+kowariancje <- cov(Xtylda) # to juz bedzie macierz w ktorej kazda obserwacja padla ofiara kowariancji wyjasnie na dole 
+kowariancje_pozadiag <- kowariancje[lower.tri(kowariancje)] # bierzemy tylko macierz dolnotrojkatna, bo wywalone na reszte chcemy sie pozbyc       # diagonala bo bedzie tylko przeszkadzal, no a i tak macierz kowariancji jest symetryczna wiec obojetnei ktory trojkat wezmiemy 
+
+# czyli ta maceiirz kowarianmcji bedzie zawsze liczba klumn macierzy oryginalnej x liczba kolumn maceirzy oryginalnej, bo ona bierze kazda kolumne # z kazda i sprawdza podsumowanie jak bardzo wyniki odbiegaja od sredniej i czy robia to razem
+
+# Rysujemy wykresy
+# rysuj_histogram(srednie, "Histogram średnich", "lightblue") to jest zakomentowane bo wpadlem na pomysl ze osobno zrobie wykresy i pod nimi       # wnioski jak cos
+# rysuj_histogram(wariancje, "Histogram wariancji", "lightgreen") 
+# rysuj_histogram(kowariancje_pozadiag, "Histogram kowariancji", "lightcoral")
+# rysuj_punkty(Xtylda[,1], Xtylda[,2], "Pierwsze dwie współrzędne") # nie da sie narysowac 100 wymiarow na plaskim wykresie wiec sprawdzamy dwa      # pierwsze ze soba, a reszta zachowuje sie podobnie 
+
+# Podsumowanie
+# cat("Średnia średnich:", round(mean(srednie), 4), "(powinno być blisko 0)\n")
+# cat("Średnia wariancji:", round(mean(wariancje), 4), "(powinno być blisko 1)\n")
+# cat("Średnia kowariancji:", round(mean(kowariancje_pozadiag), 4), "(powinno być blisko 0.9)\n")
+
+# Podsumowanie liczbowe
+srednia_srednich <- round(mean(srednie), 4)
+srednia_wariancji <- round(mean(wariancje), 4)
+srednia_kowariancji <- round(mean(kowariancje_pozadiag), 4)
+
+```
+
+### Weryfikacja wyników
+
+```{r srednie, echo = FALSE}
+
+rysuj_histogram(srednie, "Histogram średnich", "lightblue")
+
+```
+
+***Wnioski z histogramu średnich***
+
+Wartości średnich skupiają się wokół 0 (w sensie nie ma jakichś turbo dalekich), co potwierdza teoretyczne założenie E[X] = 0.
+
+Jednak rozkład nie jest idealnie symetryczny - obserwujemy lekkie przesunięcie w lewo, z większą liczbą wartości ujemnych. Średnia wynosi: `r srednia_srednich`, co jest bliskie teoretycznej wartości 0, ale rozkład wykazuje pewną asymetrię, co może wynikać z losowej natury próbki.
+
+Stawiałbym na próbkę, gdyż po sprawdzeniu kilku innych set.seed()ów większość była całkiem symetryczna względem 0, no i oczywiście wszystkie skupiały się wokół 0.
+
+```{r wariancje, echo = FALSE}
+
+rysuj_histogram(wariancje, "Histogram wariancji", "lightgreen")
+
+```
+
+***Wnioski z histogramu wariancji***
+
+Średnia estymowanych wariancji: `r srednia_wariancji` (faktyczna: 1)
+
+Wariancje skupiają się głównie w przedziale 0.95-0.975, co jest bliskie teoretycznej wartości 1, ale nieco niższe.
+
+Rozkład jest lekko przesunięty w lewo z niewielkim ogonem po prawej i lewej stronie. Oznacza to, że transformacja działa dobrze, ale nie idealnie - zmienne mają nieco mniejszą wariancję niż zakładana wartość 1, plus znowu wina próbki, że tak mało obserwacji.
+
+```{r kowariancje, echo = FALSE}
+
+rysuj_histogram(kowariancje_pozadiag, "Histogram kowariancji", "lightcoral")
+
+```
+
+***Wnioski z histogramu kowariancji***
+
+Średnia estymowanych kowariancji: `r srednia_kowariancji` (faktyczna: 0.9)
+
+Kowariancje tworzą rozkład skupiony w przedziale 0.85-0.875, co jest nieco niższe od założonej wartości 0.9.
+
+Rozkład jest wąski i symetryczny, co potwierdza jednorodną strukturę korelacji, jednak obserwowane wartości są systematycznie niższe niż teoretyczne. Może to wynikać z właściwości estymatora kowariancji próbkowej w wysokich wymiarach, ale raczej znów wina ilości obserwacji z próbki.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+
+```
+
+## Słowa otuchy
+
+Wykonując nasz eksperyment tym razem generując nie 1000, jak sugerowało zadanie, a 10000 wektorów losowych zauważyłem znaczną poprawę, nasze estymowane metryki (średnie, kowariancje, wariancje) są jeszcze bliżej faktycznej wartości i powoli zaczyna się robić w miare symetrycznie wokół faktycznych wartości(mi, wariancji, kowariancji) jeżeli chodzi o histogramy.
+
+# Wnioski podsumowujące
+
+Przeprowadzone w ramach raportu analizy potwierdzają fundamentalne własności rozkładu normalnego i transformacji liniowych. Kluczowe obserwacje:
+
+1.  **Elastyczność rozkładu normalnego** - poprzez odpowiednie przekształcenia liniowe jesteśmy w stanie generować dowolne struktury kowariancji przy zachowaniu normalności rozkładu.
+
+2.  **Rola macierzy kowariancji** - jak pokazały Zadania 2 i 3, elementy pozadiagonalne tej macierzy bezpośrednio wpływają na kształt chmury punktów, podczas gdy diagonalne decydują o rozciąganiu/spłaszczaniu poszczególnych wymiarów.
+
+3.  **Wymiarowość a estymacja** - jak pokazało Zadanie 4, w wysokich wymiarach (dim = 100) potrzebujemy odpowiednio dużej próbki (n \>\> dim) dla precyzyjnej estymacji parametrów. Dla n=1000 zaobserwowaliśmy systematyczne niedoszacowanie średniej, wariancji i kowariancji, które poprawia się znacząco przy n=10000.
+
+![](images/clipboard-3423144006.png){width="654" height="470"}

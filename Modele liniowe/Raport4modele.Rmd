@@ -1,0 +1,799 @@
+---
+title: "Raport 4 z modeli liniowych"
+author: "Maximilian Rudnik"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output: 
+  pdf_document:
+    toc: TRUE
+    toc_depth: 3
+    number_sections: TRUE
+    latex_engine: xelatex
+    keep_tex: false
+header-includes:
+   - \usepackage{polski}
+   - \usepackage{amsmath}
+   - \usepackage{amssymb}
+   - \usepackage{booktabs}
+   - \usepackage{caption}
+   - \usepackage{float}
+   - \floatplacement{figure}{htbp}
+   - \usepackage{graphicx}
+   - \captionsetup[figure]{labelfont=bf}
+   - \captionsetup[table]{labelfont=bf}
+   - \usepackage{needspace}
+   - \raggedbottom
+---
+
+\pagenumbering{arabic}
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.pos = "H",
+  out.width = "90%"
+)
+
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(kableExtra)
+library(gridExtra)
+library(MASS)
+set.seed(123)
+```
+
+\newpage
+
+# Wpływ korelacji
+
+## Generowanie danych
+
+Wygenerowano macierz $X_{100 \times 2}$ z wielowymiarowego rozkładu normalnego $\mathcal{N}(0, \Sigma/100)$, gdzie:
+
+$$\Sigma = \begin{pmatrix} 1 & 0.9 \\ 0.9 & 1 \end{pmatrix}$$
+
+Następnie wygenerowano wektor zmiennej odpowiedzi postaci $Y = \beta_1 X_1 + \varepsilon$, gdzie $\beta_1 = 3$, $X_1$ to pierwsza kolumna macierzy $X$, a $\varepsilon \sim \mathcal{N}(0, I)$.
+
+```{r zad1a}
+# Parametry
+n <- 100
+Sigma <- matrix(c(1, 0.9, 0.9, 1), nrow = 2)
+beta1 <- 3
+
+# Generowanie X
+X <- mvrnorm(n = n, mu = c(0, 0), Sigma = Sigma/n)
+X1 <- X[, 1]
+X2 <- X[, 2]
+
+# Generowanie Y
+epsilon <- rnorm(n, 0, 1)
+Y <- beta1 * X1 + epsilon
+
+# Ramka danych
+df_plot <- data.frame(Y, X)
+```
+
+```{r zad1a_plot, fig.cap="Zależność Y od X1 oraz X2", fig.height=4}
+p1 <- ggplot(df_plot, aes(X1, Y)) +
+  geom_point(color = "blue", size = 2) +
+  geom_smooth(method = "lm", formula = y~x, color = "red", se = F, linewidth = 1) +
+  labs(title = "Y vs X1", x = "X1", y = "Y") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))
+
+p2 <- ggplot(df_plot, aes(X2, Y)) +
+  geom_point(color = "blue", size = 2) +
+  geom_smooth(method = "lm", formula = y~x, color = "red", se = F, linewidth = 1) +
+  labs(title = "Y vs X2", x = "X2", y = "Y") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))
+  
+grid.arrange(p1, p2)
+```
+
+## Analiza 95% przedziału ufności dla $\beta_1$
+
+Wyznaczono 95% przedział ufności dla współczynnika $\beta_1$ oraz przeprowadzono t-test na poziomie istotności 0.05 dla hipotezy $H_0: \beta_1 = 0$ w dwóch modelach:
+
+- Model prostej regresji liniowej: $Y = \beta_0 + \beta_1 X_1 + \varepsilon$
+- Model z dwiema zmiennymi objaśniającymi: $Y = \beta_0 + \beta_1 X_1 + \beta_2 X_2 + \varepsilon$
+
+```{r zad1b}
+# Model prosty
+model_simple <- lm(Y ~ X1)
+ci_simple <- confint(model_simple, "X1", level = 0.95)
+summary_simple <- summary(model_simple)
+p_value_simple <- summary_simple$coefficients["X1", "Pr(>|t|)"]
+
+# Model wieloraki
+model_multi <- lm(Y ~ X1 + X2)
+ci_multi <- confint(model_multi, "X1", level = 0.95)
+summary_multi <- summary(model_multi)
+p_value_multi <- summary_multi$coefficients["X1", "Pr(>|t|)"]
+```
+
+```{r zad1b_table}
+wyniki_b <- data.frame(
+  Model = c("Prosty", "Wieloraki"),
+  `Estymator β1` = c(coef(model_simple)["X1"], coef(model_multi)["X1"]),
+  `Dolna granica` = c(ci_simple[1], ci_multi[1]),
+  `Górna granica` = c(ci_simple[2], ci_multi[2]),
+  `p-wartość` = c(p_value_simple, p_value_multi),
+  `Istotny (α=0.05)` = c(
+    ifelse(p_value_simple < 0.05, "Tak", "Nie"),
+    ifelse(p_value_multi < 0.05, "Tak", "Nie")
+  ),
+  check.names = FALSE
+)
+
+kable(wyniki_b, booktabs = TRUE, digits = 4,
+      caption = "Porównanie przedziałów ufności i testów istotności dla β1") %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+
+**Interpretacja wyników:**
+
+W modelu prostej regresji estymator $\hat{\beta}_1 \approx$ `r round(coef(model_simple)["X1"], 3)` jest bliski prawdziwej wartości $\beta_1 = 3$. Przedział ufności nie zawiera zera, a p-wartość jest znacznie mniejsza niż 0.05, co prowadzi do odrzucenia $H_0$.
+
+W modelu z dwiema zmiennymi, ze względu na silną korelację między $X_1$ i $X_2$ (0.9), występuje problem współliniowości. Standardowy błąd estymatora $\hat{\beta}_1$ jest większy, przedział ufności szerszy, a p-wartość wyższa. Test t dla regresji wielorakiej odpowiada na pytanie "Ile nasza zmienna wniesie do modelu gdy wszystkie inne są już obecne", więc zważając na współliniowość $X_1$ i $X_2$, gdy $X_2$ znajduje się już w modelu i patrzymy czy $X_1$ wniesie dużo, to dostajemy odpowiedź, że nie, mimo że faktycznie dobrze opisuje model.
+
+## Odchylenie standardowe estymatora $\hat{\beta}_1$ i moc identyfikacji $X_1$
+
+```{r zad1c}
+# Obliczenia ręczne
+X1_mat <- cbind(1, X1)
+X_multi_mat <- cbind(1, X1, X2)
+
+# Dla modelu prostego
+sigma2_simple <- sum(residuals(model_simple)^2) / (n - 2)
+var_beta1_simple_calc <- sigma2_simple * solve(t(X1_mat) %*% X1_mat)[2, 2]
+sd_beta1_simple_calc <- sqrt(var_beta1_simple_calc)
+
+# Dla modelu wielorakiego
+sigma2_multi <- sum(residuals(model_multi)^2) / (n - 3)
+var_beta1_multi_calc <- sigma2_multi * solve(t(X_multi_mat) %*% X_multi_mat)[2, 2]
+sd_beta1_multi_calc <- sqrt(var_beta1_multi_calc)
+
+# Z modeli
+sd_beta1_simple_model <- summary_simple$coefficients["X1", "Std. Error"]
+sd_beta1_multi_model <- summary_multi$coefficients["X1", "Std. Error"]
+
+# Teoretyczna moc testu (moc identyfikacji X1)
+calc_power <- function(beta1, se_beta, n, p) {
+  df <- n - p - 1
+  t_crit <- qt(0.975, df = df)
+  delta <- beta1 / se_beta
+  power <- 1 - pt(t_crit, df = df, ncp = delta) + 
+           pt(-t_crit, df = df, ncp = delta)
+  return(power)
+}
+
+# Moc dla modelu prostego
+power_simple_theor <- calc_power(beta1 = 3, 
+                                 se_beta = sd_beta1_simple_calc, 
+                                 n = n, p = 1)
+
+# Moc dla modelu wielorakiego
+power_multi_theor <- calc_power(beta1 = 3, 
+                                se_beta = sd_beta1_multi_calc, 
+                                n = n, p = 2)
+```
+
+```{r zad1c_table}
+sd_wyniki <- data.frame(
+  Model = c("Prosty", "Wieloraki"),
+  `Odchylenie (model)` = c(sd_beta1_simple_model, sd_beta1_multi_model),
+  `Odchylenie (ręcznie)` = c(sd_beta1_simple_calc, sd_beta1_multi_calc),
+  `Element (X'X)^-1[2,2]` = c(
+    solve(t(X1_mat) %*% X1_mat)[2, 2],
+    solve(t(X_multi_mat) %*% X_multi_mat)[2, 2]
+  ),
+  `Moc identyfikacji X1` = c(
+    round(power_simple_theor, 4),
+    round(power_multi_theor, 4)
+  ),
+  check.names = FALSE
+)
+
+kable(sd_wyniki, booktabs = TRUE, digits = 6,
+      caption = "Odchylenia standardowe estymatora β1, elementy macierzy i moc identyfikacji X1") %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+
+**Wnioski:**
+
+Odchylenie standardowe $\hat{\beta}_1$ w modelu wielorakim jest znacznie większe niż w modelu prostym ze względu na współliniowość zmiennych. Element $(2,2)$ macierzy $(X^TX)^{-1}$ jest większy w modelu wielorakim, co bezpośrednio przekłada się na większą wariancję estymatora. 
+
+**Moc identyfikacji $X_1$** to prawdopodobieństwo, że poprawnie odrzucimy hipotezę zerową $H_0: \beta_1 = 0$ gdy prawdziwa wartość wynosi $\beta_1 = 3$. W modelu prostym moc wynosi około `r round(power_simple_theor*100, 1)`%, podczas gdy w modelu wielorakim tylko `r round(power_multi_theor*100, 1)`%. Współliniowość drastycznie obniża moc testu, zmniejszając naszą zdolność do wykrycia istotnej zmiennej.
+
+## Symulacja Monte Carlo (1000 powtórzeń)
+
+```{r zad1d, cache=TRUE}
+n_sim <- 1000
+wyniki_sim <- matrix(NA, nrow = n_sim, ncol = 6)
+colnames(wyniki_sim) <- c("beta1_simple", "beta1_multi", 
+                          "p_simple", "p_multi",
+                          "sd_simple", "sd_multi")
+
+for (i in 1:n_sim) {
+  # Generowanie danych
+  X_sim <- mvrnorm(n = n, mu = c(0, 0), Sigma = Sigma/n)
+  X1_sim <- X_sim[, 1]
+  X2_sim <- X_sim[, 2]
+  epsilon_sim <- rnorm(n, 0, 1)
+  Y_sim <- beta1 * X1_sim + epsilon_sim
+  
+  # Modele
+  m_simple <- lm(Y_sim ~ X1_sim)
+  m_multi <- lm(Y_sim ~ X1_sim + X2_sim)
+  
+  # Zapisywanie wyników
+  wyniki_sim[i, 1] <- coef(m_simple)[2]
+  wyniki_sim[i, 2] <- coef(m_multi)[2]
+  wyniki_sim[i, 3] <- summary(m_simple)$coefficients[2, 4]
+  wyniki_sim[i, 4] <- summary(m_multi)$coefficients[2, 4]
+  wyniki_sim[i, 5] <- summary(m_simple)$coefficients[2, 2]
+  wyniki_sim[i, 6] <- summary(m_multi)$coefficients[2, 2]
+}
+
+wyniki_df <- as.data.frame(wyniki_sim)
+```
+
+```{r zad1d_stats}
+# Empiryczna moc testu z symulacji
+power_simple_emp <- mean(wyniki_df$p_simple < 0.05)
+power_multi_emp <- mean(wyniki_df$p_multi < 0.05)
+
+statystyki <- data.frame(
+  Model = c("Prosty", "Wieloraki"),
+  `Średnia β1` = c(mean(wyniki_df$beta1_simple), mean(wyniki_df$beta1_multi)),
+  `SD β1 (empir.)` = c(sd(wyniki_df$beta1_simple), sd(wyniki_df$beta1_multi)),
+  `Średnie SE (model)` = c(mean(wyniki_df$sd_simple), mean(wyniki_df$sd_multi)),
+  `Moc (empir.)` = c(power_simple_emp, power_multi_emp),
+  `Moc (teor.)` = c(power_simple_theor, power_multi_theor),
+  check.names = FALSE
+)
+
+kable(statystyki, booktabs = TRUE, digits = 4,
+      caption = "Statystyki z 1000 symulacji - porównanie z wynikami teoretycznymi") %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+
+```{r zad1d_plots, fig.cap="Rozkłady estymatorów beta1 i odchyleń standardowych", fig.height=6}
+p1 <- ggplot(wyniki_df, aes(x = beta1_simple)) +
+  geom_histogram(bins = 30, fill = "lightblue", color = "black", alpha = 0.7) +
+  geom_vline(xintercept = 3, color = "red", linetype = "dashed", size = 1) +
+  geom_vline(xintercept = mean(wyniki_df$beta1_simple), color = "blue", linetype = "dashed", size = 1) +
+  labs(title = "Model prosty - rozkład β1", x = "β1", y = "Częstość") +
+  theme_minimal()
+
+p2 <- ggplot(wyniki_df, aes(x = beta1_multi)) +
+  geom_histogram(bins = 30, fill = "lightgreen", color = "black", alpha = 0.7) +
+  geom_vline(xintercept = 3, color = "red", linetype = "dashed", size = 1) +
+  geom_vline(xintercept = mean(wyniki_df$beta1_multi), color = "darkgreen", linetype = "dashed", size = 1) +
+  labs(title = "Model wieloraki - rozkład β1", x = "β1", y = "Częstość") +
+  theme_minimal()
+
+p3 <- ggplot(wyniki_df, aes(x = sd_simple)) +
+  geom_histogram(bins = 30, fill = "lightblue", color = "black", alpha = 0.7) +
+  geom_vline(xintercept = mean(wyniki_df$sd_simple), color = "blue", linetype = "dashed", size = 1) +
+  labs(title = "Model prosty - SE(β1)", x = "SE(β1)", y = "Częstość") +
+  theme_minimal()
+
+p4 <- ggplot(wyniki_df, aes(x = sd_multi)) +
+  geom_histogram(bins = 30, fill = "lightgreen", color = "black", alpha = 0.7) +
+  geom_vline(xintercept = mean(wyniki_df$sd_multi), color = "darkgreen", linetype = "dashed", size = 1) +
+  labs(title = "Model wieloraki - SE(β1)", x = "SE(β1)", y = "Częstość") +
+  theme_minimal()
+
+grid.arrange(p1, p2, p3, p4, ncol = 2)
+```
+
+**Interpretacja wyników symulacji:**
+
+1. **Obciążenie estymatorów**: Oba estymatory są nieobciążone - średnie wartości z symulacji są bardzo bliskie prawdziwej wartości $\beta_1 = 3$.
+
+2. **Moc identyfikacji**: Model prosty ma moc testu około `r round(mean(wyniki_df$p_simple < 0.05)*100, 1)`%, podczas gdy model wieloraki tylko około `r round(mean(wyniki_df$p_multi < 0.05)*100, 1)`%. Współliniowość znacząco obniża moc testu. Wartości empiryczne są bardzo zbliżone do teoretycznych, co potwierdza poprawność obliczeń.
+
+3. **Stabilność**: Odchylenie standardowe $\hat{\beta}_1$ w modelu wielorakiego jest około `r round(sd(wyniki_df$beta1_multi)/sd(wyniki_df$beta1_simple), 2)` razy większe niż w modelu prostym.
+
+\newpage
+
+# Wpływ wymiaru
+
+## Generowanie macierzy planu
+
+Wygenerowano macierz planu $X_{1000 \times 950}$ o elementach z rozkładu normalnego $\mathcal{N}(0, \sigma = 0.1)$. Następnie wygenerowano wektor zmiennej odpowiedzi według modelu:
+
+$$Y = X\beta + \varepsilon$$
+
+gdzie $\beta = (3, 3, 3, 3, 3, 0, \ldots, 0)^T$ (pierwsze 5 elementów równe 3, pozostałe 0).
+
+```{r zad2a}
+n2 <- 1000
+p_max <- 950
+sigma_X <- 0.1
+
+# Generowanie X
+X_full <- matrix(rnorm(n2 * p_max, mean = 0, sd = sigma_X), nrow = n2, ncol = p_max)
+
+# Prawdziwy wektor beta
+beta_true <- c(rep(3, 5), rep(0, p_max - 5))
+
+# Generowanie Y
+epsilon2 <- rnorm(n2, 0, 1)
+Y2 <- X_full %*% beta_true + epsilon2
+```
+
+## Wartości współczynników regresji dla różnych k
+
+Dla każdego $k \in \{1, 2, 5, 10, 50, 100, 500, 950\}$ dopasowano model regresji wykorzystujący pierwszych $k$ kolumn macierzy planu i obliczono:
+
+- Sumę kwadratów residuów: $SSE = ||Y - \hat{Y}||^2$
+- Błąd średniokwadratowy estymatora: $MSE = ||X(\hat{\beta} - \beta)||^2$
+- Kryterium AIC: $AIC = n \log(SSE/n) + 2k$
+- p-wartości dla dwóch pierwszych zmiennych
+- Liczbę fałszywych odkryć (zmienne istotne statystycznie spośród tych, które powinny mieć współczynnik 0)
+
+```{r zad2b, cache=TRUE}
+k_values <- c(1, 2, 5, 10, 50, 100, 500, 950)
+wyniki_k <- data.frame()
+
+for (k in k_values) {
+  X_k <- X_full[, 1:k, drop = FALSE]
+  
+  # Dopasowanie modelu
+  model_k <- lm(Y2 ~ X_k - 1)
+  beta_hat <- coef(model_k)
+  beta_hat_numeric <- as.numeric(beta_hat)
+  
+  # SSE
+  residuals_k <- residuals(model_k)
+  SSE_k <- sum(residuals_k^2)
+  
+  # MSE
+  beta_true_k <- beta_true[1:k]
+  Y_hat <- X_k %*% beta_hat_numeric
+  Y_true_partial <- X_k %*% beta_true_k
+  MSE_k <- sum((Y_hat - Y_true_partial)^2)
+  
+  # AIC
+  AIC_k <- n2 * log(SSE_k / n2) + 2 * k
+  
+  # p-wartości
+  summary_k <- summary(model_k)
+  p_X1 <- if(k >= 1) summary_k$coefficients[1, 4] else NA
+  p_X2 <- if(k >= 2) summary_k$coefficients[2, 4] else NA
+  
+  # Liczba fałszywych odkryć
+  if (k > 5) {
+    if (nrow(summary_k$coefficients) >= k) {
+      p_vals_null <- summary_k$coefficients[6:k, 4]
+      false_disc_k <- sum(p_vals_null < 0.05, na.rm = TRUE)
+    } else {
+      false_disc_k <- 0
+    }
+  } else {
+    false_disc_k <- 0
+  }
+  
+  wyniki_k <- rbind(wyniki_k, data.frame(
+    k = k,
+    SSE = SSE_k,
+    MSE = MSE_k,
+    AIC = AIC_k,
+    p_X1 = p_X1,
+    p_X2 = p_X2,
+    false_disc = false_disc_k
+  ))
+}
+```
+
+```{r zad2b_table}
+kable(wyniki_k, booktabs = TRUE, digits = 2,
+      caption = "Statystyki modeli dla różnych wartości k (metoda b - pierwsze k kolumn)",
+      col.names = c("k", "SSE", "MSE", "AIC", "p-wartość X1", "p-wartość X2", "Fałszywe odkrycia")) %>%
+  kable_styling(latex_options = c("hold_position", "scale_down")) %>%
+  row_spec(which.min(wyniki_k$AIC), bold = TRUE, background = "#f0f0f0")
+```
+
+```{r zad2b_plots, fig.cap="Wartości SSE, MSE i AIC w funkcji k", fig.height=5}
+p1 <- ggplot(wyniki_k, aes(x = k, y = SSE)) +
+  geom_line(color = "blue", size = 1) +
+  geom_point(color = "blue", size = 2) +
+  scale_x_log10() +
+  labs(title = "SSE vs k", x = "k (skala log)", y = "SSE") +
+  theme_minimal()
+
+p2 <- ggplot(wyniki_k, aes(x = k, y = MSE)) +
+  geom_line(color = "red", size = 1) +
+  geom_point(color = "red", size = 2) +
+  scale_x_log10() +
+  labs(title = "MSE vs k", x = "k (skala log)", y = "MSE") +
+  theme_minimal()
+
+p3 <- ggplot(wyniki_k, aes(x = k, y = AIC)) +
+  geom_line(color = "darkgreen", size = 1) +
+  geom_point(color = "darkgreen", size = 2) +
+  geom_point(data = wyniki_k[which.min(wyniki_k$AIC), ], 
+             color = "red", size = 4, shape = 1) +
+  scale_x_log10() +
+  labs(title = "AIC vs k", x = "k (skala log)", y = "AIC") +
+  theme_minimal()
+
+grid.arrange(p1, p2, p3, ncol = 2)
+```
+
+**Który model należy wybrać na podstawie AIC?**
+
+Model z najmniejszą wartością AIC to model z $k =$ `r wyniki_k$k[which.min(wyniki_k$AIC)]`. Jednak biorąc pod uwagę prawdziwą strukturę modelu (tylko 5 pierwszych zmiennych jest istotnych), model z $k = 5$ byłby najbardziej odpowiedni, mimo że nie ma najniższego AIC. To pokazuje, że AIC może faworyzować modele zbyt złożone, szczególnie gdy liczba zmiennych jest duża względem liczby obserwacji.
+
+## Powtórzenie punktu b) dla zmiennych o największych współczynnikach
+
+```{r zad2c, cache=TRUE}
+# Najpierw estymujemy pełny model (wszystkie 950 zmiennych)
+model_full <- lm(Y2 ~ X_full - 1)
+beta_full <- coef(model_full)
+
+# Sortujemy zmienne według wartości bezwzględnej współczynników
+sorted_indices <- order(abs(beta_full), decreasing = TRUE)
+
+wyniki_k_sorted <- data.frame()
+
+for (k in k_values) {
+  # Wybieramy k zmiennych o największych współczynnikach
+  selected_cols <- sorted_indices[1:k]
+  X_selected <- X_full[, selected_cols, drop = FALSE]
+  
+  # Dopasowanie modelu
+  model_k <- lm(Y2 ~ X_selected - 1)
+  beta_hat <- coef(model_k)
+  beta_hat_numeric <- as.numeric(beta_hat)
+  
+  # SSE
+  residuals_k <- residuals(model_k)
+  SSE_k <- sum(residuals_k^2)
+  
+  # MSE
+  beta_true_selected <- rep(0, k)
+  true_vars_in_selected <- which(selected_cols <= 5)
+  if (length(true_vars_in_selected) > 0) {
+    beta_true_selected[true_vars_in_selected] <- 3
+  }
+  
+  Y_hat <- X_selected %*% beta_hat_numeric
+  Y_true_partial <- X_selected %*% beta_true_selected
+  MSE_k <- sum((Y_hat - Y_true_partial)^2)
+  
+  # AIC
+  AIC_k <- n2 * log(SSE_k / n2) + 2 * k
+  
+  # p-wartości dla dwóch pierwszych WYBRANYCH zmiennych
+  summary_k <- summary(model_k)
+  p_X1 <- if(k >= 1) summary_k$coefficients[1, 4] else NA
+  p_X2 <- if(k >= 2) summary_k$coefficients[2, 4] else NA
+  
+  # Liczba fałszywych odkryć
+  false_disc_k <- 0
+  if (k > 0) {
+    for (j in 1:k) {
+      if (!(selected_cols[j] <= 5)) {
+        if (summary_k$coefficients[j, 4] < 0.05) {
+          false_disc_k <- false_disc_k + 1
+        }
+      }
+    }
+  }
+  
+  wyniki_k_sorted <- rbind(wyniki_k_sorted, data.frame(
+    k = k,
+    SSE = SSE_k,
+    MSE = MSE_k,
+    AIC = AIC_k,
+    p_X1 = p_X1,
+    p_X2 = p_X2,
+    false_disc = false_disc_k
+  ))
+}
+```
+
+```{r zad2c_table}
+kable(wyniki_k_sorted, booktabs = TRUE, digits = 2,
+      caption = "Statystyki modeli dla zmiennych o największych współczynnikach (metoda c)",
+      col.names = c("k", "SSE", "MSE", "AIC", "p-wartość wyb.1", "p-wartość wyb.2", "Fałszywe odkrycia")) %>%
+  kable_styling(latex_options = c("hold_position", "scale_down")) %>%
+  row_spec(which.min(wyniki_k_sorted$AIC), bold = TRUE, background = "#f0f0f0")
+```
+
+**Który model należy wybrać na podstawie AIC w metodzie c)?**
+
+Model z najmniejszą wartością AIC w metodzie c) (wybór zmiennych o największych współczynnikach) to model z $k =$ `r wyniki_k_sorted$k[which.min(wyniki_k_sorted$AIC)]`. 
+
+```{r zad2c_comparison, fig.cap="Porównanie AIC dla dwóch metod wyboru zmiennych", fig.height=4}
+comparison_df <- data.frame(
+  k = rep(k_values, 2),
+  AIC = c(wyniki_k$AIC, wyniki_k_sorted$AIC),
+  Metoda = rep(c("b) Pierwsze k kolumn", "c) k największych współczynników"), each = length(k_values))
+)
+
+ggplot(comparison_df, aes(x = k, y = AIC, color = Metoda, linetype = Metoda)) +
+  geom_line(size = 1) +
+  geom_point(size = 2) +
+  scale_x_log10() +
+  labs(title = "Porównanie AIC dla dwóch metod wyboru zmiennych",
+       x = "k (skala log)", y = "AIC") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+**Porównanie metod b) i c):**
+
+Metoda c) (wybór zmiennych o największych współczynnikach) prowadzi do niższych wartości AIC dla małych $k$ w porównaniu do metody b) (pierwsze k kolumn). Dzieje się tak, ponieważ metoda c) "trafia" w zmienne, które rzeczywiście mają niezerowe współczynniki. Jednak dla dużych $k$ obie metody zaczynają się zbiegać, ponieważ ostatecznie zawierają podobny zestaw zmiennych.
+
+\newpage
+
+## Symulacja Monte Carlo dla identyfikacji $X_1, X_2$
+
+```{r zad2d, cache=TRUE}
+n_sim2 <- 1000
+k_values2 <- k_values
+
+# Struktury do przechowywania wyników dla obu metod
+best_k_method_b <- numeric(n_sim2)
+best_k_method_c <- numeric(n_sim2)
+
+# Metoda b) - pierwsze k kolumn
+power_X1_b <- matrix(NA, nrow = n_sim2, ncol = length(k_values2))
+power_X2_b <- matrix(NA, nrow = n_sim2, ncol = length(k_values2))
+false_disc_rate_b <- matrix(NA, nrow = n_sim2, ncol = length(k_values2))
+
+# Metoda c) - k największych współczynników
+power_X1_c <- matrix(NA, nrow = n_sim2, ncol = length(k_values2))
+power_X2_c <- matrix(NA, nrow = n_sim2, ncol = length(k_values2))
+false_disc_rate_c <- matrix(NA, nrow = n_sim2, ncol = length(k_values2))
+
+for (sim_idx in 1:n_sim2) {
+  # Generowanie nowych danych dla tej symulacji
+  X_sim <- matrix(rnorm(n2 * p_max, mean = 0, sd = sigma_X), nrow = n2, ncol = p_max)
+  epsilon_sim <- rnorm(n2, 0, 1)
+  Y_sim <- X_sim %*% beta_true + epsilon_sim
+  
+  # Dla metody c) - estymacja pełnego modelu i wybór największych współczynników
+  model_full_sim <- lm(Y_sim ~ X_sim - 1)
+  beta_full_sim <- coef(model_full_sim)
+  sorted_idx_sim <- order(abs(beta_full_sim), decreasing = TRUE)
+  
+  # Obliczanie AIC dla obu metod dla wszystkich k
+  AIC_method_b <- numeric(length(k_values2))
+  AIC_method_c <- numeric(length(k_values2))
+  
+  for (k_idx in 1:length(k_values2)) {
+    k_curr <- k_values2[k_idx]
+    
+    # ===== METODA B) - pierwsze k kolumn =====
+    X_k <- X_sim[, 1:k_curr, drop = FALSE]
+    model_b <- lm(Y_sim ~ X_k - 1)
+    SSE_b <- sum(residuals(model_b)^2)
+    AIC_method_b[k_idx] <- n2 * log(SSE_b / n2) + 2 * k_curr
+    
+    # Moc identyfikacji dla X1, X2 i fałszywe odkrycia dla metody b)
+    if (k_curr >= 1) {
+      summary_b <- summary(model_b)
+      power_X1_b[sim_idx, k_idx] <- ifelse(summary_b$coefficients[1, 4] < 0.05, 1, 0)
+      
+      if (k_curr >= 2) {
+        power_X2_b[sim_idx, k_idx] <- ifelse(summary_b$coefficients[2, 4] < 0.05, 1, 0)
+      }
+      
+      # Fałszywe odkrycia (zmienne 6:k które są istotne)
+      if (k_curr > 5) {
+        if (nrow(summary_b$coefficients) >= k_curr) {
+          false_positives <- sum(summary_b$coefficients[6:k_curr, 4] < 0.05, na.rm = TRUE)
+          false_disc_rate_b[sim_idx, k_idx] <- false_positives / max(1, k_curr - 5)
+        }
+      } else {
+        false_disc_rate_b[sim_idx, k_idx] <- 0
+      }
+    }
+    
+    # ===== METODA C) - k największych współczynników =====
+    selected_cols <- sorted_idx_sim[1:k_curr]
+    X_selected <- X_sim[, selected_cols, drop = FALSE]
+    model_c <- lm(Y_sim ~ X_selected - 1)
+    SSE_c <- sum(residuals(model_c)^2)
+    AIC_method_c[k_idx] <- n2 * log(SSE_c / n2) + 2 * k_curr
+    
+    # Moc identyfikacji dla X1, X2 w metodzie c)
+    summary_c <- summary(model_c)
+    
+    # Sprawdź czy X1 (kolumna 1) jest wśród wybranych
+    if (1 %in% selected_cols) {
+      x1_position <- which(selected_cols == 1)
+      power_X1_c[sim_idx, k_idx] <- ifelse(summary_c$coefficients[x1_position, 4] < 0.05, 1, 0)
+    } else {
+      power_X1_c[sim_idx, k_idx] <- 0  # Nie wybrano X1
+    }
+    
+    # Sprawdź czy X2 (kolumna 2) jest wśród wybranych
+    if (k_curr >= 2 && 2 %in% selected_cols) {
+      x2_position <- which(selected_cols == 2)
+      power_X2_c[sim_idx, k_idx] <- ifelse(summary_c$coefficients[x2_position, 4] < 0.05, 1, 0)
+    } else {
+      power_X2_c[sim_idx, k_idx] <- 0  # Nie wybrano X2
+    }
+    
+    # Fałszywe odkrycia dla metody c)
+    false_disc_k_c <- 0
+    for (j in 1:k_curr) {
+      if (!(selected_cols[j] <= 5)) {  # Jeśli zmienna nie jest prawdziwie istotna
+        if (summary_c$coefficients[j, 4] < 0.05) {
+          false_disc_k_c <- false_disc_k_c + 1
+        }
+      }
+    }
+    # Liczba zmiennych "zerowych" wśród wybranych
+    num_null_vars <- sum(selected_cols > 5)
+    false_disc_rate_c[sim_idx, k_idx] <- if(num_null_vars > 0) false_disc_k_c / num_null_vars else 0
+  }
+  
+  # Zapisz wybrane k przez AIC dla obu metod
+  best_k_method_b[sim_idx] <- k_values2[which.min(AIC_method_b)]
+  best_k_method_c[sim_idx] <- k_values2[which.min(AIC_method_c)]
+}
+
+# Agregacja wyników dla obu metod
+power_X1_b_avg <- colMeans(power_X1_b, na.rm = TRUE)
+power_X2_b_avg <- colMeans(power_X2_b, na.rm = TRUE)
+false_disc_rate_b_avg <- colMeans(false_disc_rate_b, na.rm = TRUE)
+
+power_X1_c_avg <- colMeans(power_X1_c, na.rm = TRUE)
+power_X2_c_avg <- colMeans(power_X2_c, na.rm = TRUE)
+false_disc_rate_c_avg <- colMeans(false_disc_rate_c, na.rm = TRUE)
+
+wyniki_agg <- data.frame(
+  k = k_values2,
+  power_X1_b = power_X1_b_avg,
+  power_X2_b = power_X2_b_avg,
+  false_disc_b = false_disc_rate_b_avg,
+  power_X1_c = power_X1_c_avg,
+  power_X2_c = power_X2_c_avg,
+  false_disc_c = false_disc_rate_c_avg
+)
+
+# Statystyki wyboru przez AIC
+AIC_selection_stats <- data.frame(
+  Metoda = c("b) Pierwsze k kolumn", "c) k największych współczynników"),
+  `Średnie k` = c(mean(best_k_method_b), mean(best_k_method_c)),
+  `Mediana k` = c(median(best_k_method_b), median(best_k_method_c)),
+  `SD k` = c(sd(best_k_method_b), sd(best_k_method_c)),
+  `Min k` = c(min(best_k_method_b), min(best_k_method_c)),
+  `Max k` = c(max(best_k_method_b), max(best_k_method_c)),
+  check.names = FALSE
+)
+```
+
+```{r zad2d_table}
+# Tabela dla metody b)
+wyniki_b_only <- data.frame(
+  k = wyniki_agg$k,
+  `Moc X1` = wyniki_agg$power_X1_b,
+  `Moc X2` = wyniki_agg$power_X2_b,
+  `Śr. odsetek fałsz. odkryć` = wyniki_agg$false_disc_b
+)
+
+kable(wyniki_b_only, booktabs = TRUE, digits = 4,
+      caption = "Moc identyfikacji dla X1, X2 i średni odsetek fałszywych odkryć (metoda b)",
+      col.names = c("k", "Moc X1", "Moc X2", "Śr. odsetek fałsz. odkryć")) %>%
+  kable_styling(latex_options = c("hold_position", "scale_down"))
+
+# Tabela dla metody c)
+wyniki_c_only <- data.frame(
+  k = wyniki_agg$k,
+  `Moc X1` = wyniki_agg$power_X1_c,
+  `Moc X2` = wyniki_agg$power_X2_c,
+  `Śr. odsetek fałsz. odkryć` = wyniki_agg$false_disc_c
+)
+
+kable(wyniki_c_only, booktabs = TRUE, digits = 4,
+      caption = "Moc identyfikacji dla X1, X2 i średni odsetek fałszywych odkryć (metoda c)",
+      col.names = c("k", "Moc X1", "Moc X2", "Śr. odsetek fałsz. odkryć")) %>%
+  kable_styling(latex_options = c("hold_position", "scale_down"))
+
+kable(AIC_selection_stats, booktabs = TRUE, digits = 2,
+      caption = "Statystyki rozmiaru modelu wybranego przez AIC (1000 symulacji)") %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+
+```{r zad2d_plots, fig.cap="Moc identyfikacji i odsetek fałszywych odkryć - porównanie metod", fig.height=7}
+# Porównanie mocy X1
+p1 <- ggplot(wyniki_agg, aes(x = k)) +
+  geom_line(aes(y = power_X1_b, color = "Metoda b)"), size = 1) +
+  geom_line(aes(y = power_X1_c, color = "Metoda c)"), size = 1, linetype = "dashed") +
+  geom_point(aes(y = power_X1_b, color = "Metoda b)"), size = 2) +
+  geom_point(aes(y = power_X1_c, color = "Metoda c)"), size = 2) +
+  scale_x_log10() +
+  labs(title = "Moc identyfikacji X1", x = "k (skala log)", 
+       y = "Moc", color = "Metoda") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+# Porównanie mocy X2
+p2 <- ggplot(wyniki_agg, aes(x = k)) +
+  geom_line(aes(y = power_X2_b, color = "Metoda b)"), size = 1) +
+  geom_line(aes(y = power_X2_c, color = "Metoda c)"), size = 1, linetype = "dashed") +
+  geom_point(aes(y = power_X2_b, color = "Metoda b)"), size = 2) +
+  geom_point(aes(y = power_X2_c, color = "Metoda c)"), size = 2) +
+  scale_x_log10() +
+  labs(title = "Moc identyfikacji X2", x = "k (skala log)", 
+       y = "Moc", color = "Metoda") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+# Porównanie fałszywych odkryć
+p3 <- ggplot(wyniki_agg, aes(x = k)) +
+  geom_line(aes(y = false_disc_b, color = "Metoda b)"), size = 1) +
+  geom_line(aes(y = false_disc_c, color = "Metoda c)"), size = 1, linetype = "dashed") +
+  geom_point(aes(y = false_disc_b, color = "Metoda b)"), size = 2) +
+  geom_point(aes(y = false_disc_c, color = "Metoda c)"), size = 2) +
+  scale_x_log10() +
+  labs(title = "Średni odsetek fałszywych odkryć", 
+       x = "k (skala log)", y = "Odsetek fałszywych odkryć", color = "Metoda") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+grid.arrange(p1, p2, p3, ncol = 1)
+```
+
+**Wnioski z symulacji Monte Carlo:**
+
+1. **Moc identyfikacji X1 i X2**: 
+   - W metodzie b) moc dla $X_1$ i $X_2$ jest wysoka dla małych $k$ (1-10), ale maleje wraz ze wzrostem liczby zmiennych w modelu.
+   - W metodzie c) moc jest początkowo bardzo wysoka (bliska 1.0 dla małych k), ponieważ zmienne $X_1$ i $X_2$ są częściej wybierane dzięki swoim większym współczynnikom. Jednak wraz ze wzrostem k, moc także maleje.
+
+2. **Fałszywe odkrycia**: 
+   - W obu metodach wraz ze wzrostem $k$ rośnie odsetek fałszywych odkryć. 
+   - Dla metody b) przy $k = 950$ średnio około `r round(wyniki_agg$false_disc_b[wyniki_agg$k == 950]*100, 1)`% zmiennych "zerowych" jest błędnie identyfikowanych jako istotne.
+   - Dla metody c) odsetek fałszywych odkryć jest niższy dla małych k, ale wzrasta dla dużych k, osiągając około `r round(wyniki_agg$false_disc_c[wyniki_agg$k == 950]*100, 1)`% przy k = 950.
+
+3. **Wybór modelu przez AIC**: 
+   - W metodzie b) (pierwsze k kolumn) AIC wybiera średnio model z k ≈ `r round(mean(best_k_method_b), 0)` zmiennymi
+   - W metodzie c) (największe współczynniki) AIC wybiera średnio model z k ≈ `r round(mean(best_k_method_c), 0)` zmiennymi
+   - Oba podejścia znacząco przekraczają prawdziwą liczbę istotnych zmiennych (5), co pokazuje tendencję AIC do wybierania zbyt złożonych modeli w sytuacji gdy p jest duże względem n.
+
+4. **Optymalne k**: Biorąc pod uwagę prawdziwą strukturę modelu i kontrolę fałszywych odkryć, model z $k = 5$ jest optymalny, oferując wysoką moc identyfikacji prawdziwych zmiennych przy minimalnej liczbie fałszywych odkryć.
+
+5. **Porównanie metod**: Metoda c) (wybór zmiennych o największych współczynnikach) jest bardziej skuteczna dla małych k, ponieważ lepiej identyfikuje prawdziwie istotne zmienne. Jednak dla dużych k obie metody prowadzą do podobnych problemów z overfittingiem i fałszywymi odkryciami.
+
+\newpage
+
+# Podsumowanie
+
+## Zadanie 1: Wpływ korelacji
+
+Silna korelacja między zmiennymi objaśniającymi ($\rho = 0.9$) prowadzi do:
+
+- Zwiększenia wariancji estymatorów współczynników regresji
+- Obniżenia mocy testów statystycznych (mocy identyfikacji)
+- Szerszych przedziałów ufności
+- Mniejszej stabilności estymatorów
+
+Mimo że oba modele dają nieobciążone estymatory, model prosty (bez skorelowanej zmiennej $X_2$) ma znacznie lepsze właściwości statystyczne. Moc identyfikacji $X_1$ spada z około 100% w modelu prostym do około `r round(power_multi_theor*100, 1)`% w modelu wielorakim.
+
+## Zadanie 2: Wpływ wymiaru
+
+Wraz ze wzrostem liczby zmiennych w modelu (k) obserwujemy:
+
+- **Spadek SSE**: Więcej zmiennych zawsze prowadzi do lepszego dopasowania do danych treningowych
+- **Wzrost MSE**: Błąd predykcji rośnie ze względu na overfitting
+- **Wzrost liczby fałszywych odkryć**: Dla dużych k nawet 40-50% zmiennych "zerowych" jest błędnie identyfikowanych jako istotne
+- **Spadek mocy identyfikacji prawdziwych zmiennych**: Im więcej zmiennych, tym trudniej wykryć te rzeczywiście istotne
+
+**Optymalne k**: Model z k = 5 (liczba prawdziwie istotnych zmiennych) oferuje najlepszy kompromis między mocą identyfikacji a kontrolą fałszywych odkryć.
+
+**Porównanie metod**:
+- Metoda c) (wybór zmiennych o największych współczynnikach) jest bardziej efektywna dla małych k
+- Dla dużych k obie metody prowadzą do podobnych problemów z overfittingiem
+- AIC systematycznie wybiera modele zbyt złożone w obu metodach

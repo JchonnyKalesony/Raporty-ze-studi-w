@@ -1,0 +1,914 @@
+---
+title: "Raport Statystyka Lista 2"
+author: "Maximilian Rudnik"
+date: "`r Sys.Date()`"
+output: 
+  pdf_document:
+    toc: TRUE
+    toc_depth: 3
+    number_sections: TRUE
+header-includes:
+  - \usepackage{booktabs}
+  - \usepackage{longtable}
+  - \usepackage{array}
+  - \usepackage{multirow}
+  - \usepackage{wrapfig}
+  - \usepackage{float}
+  - \usepackage{colortbl}
+  - \usepackage{pdflscape}
+  - \usepackage{tabu}
+  - \usepackage{threeparttable}
+  - \usepackage{threeparttablex}
+  - \usepackage[normalem]{ulem}
+  - \usepackage{makecell}
+  - \usepackage[utf8]{inputenc}
+  - \usepackage[T1]{fontenc}
+---
+
+```{r setup, include=FALSE}
+
+set.seed(67)
+
+knitr::opts_chunk$set(
+  echo = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.width = 7,
+  fig.height = 5,
+  fig.pos = "H"
+)
+
+```
+
+```{r}
+
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(extraDistr)
+library(stringr)
+
+```
+
+# Wprowadzenie
+
+Niniejszy raport przedstawia wyniki symulacji dla zadań z Listy 2, obejmujących analizę różnych rozkładów prawdopodobieństwa. Wszystkie symulacje wykonano z 10 000 replikacji dla każdego scenariusza.
+
+## Zadanie 1 - Rozkład dwumianowy
+
+```{r}
+
+
+# MLE dla parametru p w rozkładzie dwumianowym
+mle_binomial <- function(x) {
+  # MLE dla dwumianowego to suma sukcesów / (n * size)
+  sum(x) / (length(x) * 5)
+}
+
+# MLE dla P(X >= 3)
+mle_binomial_pxge3 <- function(x) {
+  p_hat <- mle_binomial(x)  # MLE dla p
+  1 - pbinom(2, size = 5, prob = p_hat)  # P(X >= 3)
+}
+
+symuluj_binomial <- function(n, p, replikacje = 10000) {
+  wyniki_mle <- numeric(replikacje)
+  
+  for (i in 1:replikacje) {
+    probka <- rbinom(n, size = 5, prob = p)
+    
+    # Estymator MLE dla P(X >= 3)
+    wyniki_mle[i] <- mle_binomial_pxge3(probka)
+  }
+  
+  # Prawdziwa wartość P(X >= 3)
+  prawdziwa_wartosc <- 1 - pbinom(2, size = 5, prob = p)
+  
+  # Metryki dla MLE
+  mse_mle <- mean((wyniki_mle - prawdziwa_wartosc)^2)
+  obciazenie_mle <- mean(wyniki_mle) - prawdziwa_wartosc
+  wariancja_mle <- var(wyniki_mle)
+  
+  return(list(
+    mle = wyniki_mle,
+    metryki = data.frame(
+      n = n,
+      p = p,
+      Scenariusz = paste("n =", n, "p =", p),
+      MSE = mse_mle,
+      Obciazenie = obciazenie_mle,
+      Wariancja = wariancja_mle,
+      Prawdziwa_wartosc = prawdziwa_wartosc
+    )
+  ))
+}
+
+  # Rozszerzone scenariusze z różnymi n = 20, 50, 100 - p = 0.1, 0.3, 0.5, 0.7, 0.9
+scenariusze_binomial <- list(
+  # p = 0.1 z różnymi n
+  "(1) n=20, p=0.1" = list(n = 20, p = 0.1),
+  "(2) n=50, p=0.1" = list(n = 50, p = 0.1),
+  "(3) n=100, p=0.1" = list(n = 100, p = 0.1),
+  
+  # p = 0.3 z różnymi n
+  "(4) n=20, p=0.3" = list(n = 20, p = 0.3),
+  "(5) n=50, p=0.3" = list(n = 50, p = 0.3),
+  "(6) n=100, p=0.3" = list(n = 100, p = 0.3),
+  
+  # p = 0.5 z różnymi n
+  "(7) n=20, p=0.5" = list(n = 20, p = 0.5),
+  "(8) n=50, p=0.5" = list(n = 50, p = 0.5),
+  "(9) n=100, p=0.5" = list(n = 100, p = 0.5),
+  
+  # p = 0.7 z różnymi n
+  "(10) n=20, p=0.7" = list(n = 20, p = 0.7),
+  "(11) n=50, p=0.7" = list(n = 50, p = 0.7),
+  "(12) n=100, p=0.7" = list(n = 100, p = 0.7),
+  
+  # p = 0.9 z różnymi n
+  "(13) n=20, p=0.9" = list(n = 20, p = 0.9),
+  "(14) n=50, p=0.9" = list(n = 50, p = 0.9),
+  "(15) n=100, p=0.9" = list(n = 100, p = 0.9)
+)
+
+wyniki_binomial <- list()
+metryki_binomial <- data.frame()
+
+for (nazwa in names(scenariusze_binomial)) {
+  scenariusz <- scenariusze_binomial[[nazwa]]
+  wynik <- symuluj_binomial(scenariusz$n, scenariusz$p)
+  wyniki_binomial[[nazwa]] <- wynik
+  metryki_binomial <- rbind(metryki_binomial, wynik$metryki)
+}
+
+
+```
+
+### Wykresy dla Binomial
+
+```{r}
+# JEDEN WYKRES - wszystkie rozkłady MLE na jednym wykresie
+dane_binomial <- data.frame()
+for (nazwa in names(wyniki_binomial)) {
+  temp_df <- data.frame(
+    Scenariusz = nazwa,
+    MLE = wyniki_binomial[[nazwa]]$mle
+  )
+  dane_binomial <- rbind(dane_binomial, temp_df)
+}
+
+# Uporządkowanie scenariuszy
+kolejnosc_scenariuszy <- c(
+  "(1) n=20, p=0.1", "(4) n=20, p=0.3", "(7) n=20, p=0.5", "(10) n=20, p=0.7", "(13) n=20, p=0.9",
+  "(2) n=50, p=0.1", "(5) n=50, p=0.3", "(8) n=50, p=0.5", "(11) n=50, p=0.7", "(14) n=50, p=0.9", 
+  "(3) n=100, p=0.1", "(6) n=100, p=0.3", "(9) n=100, p=0.5", "(12) n=100, p=0.7", "(15) n=100, p=0.9"
+)
+
+dane_binomial$Scenariusz <- factor(dane_binomial$Scenariusz, levels = kolejnosc_scenariuszy)
+
+# JEDEN WYKRES - wszystkie MLE
+ggplot(dane_binomial, aes(x = MLE, fill = Scenariusz)) +
+  geom_density(alpha = 0.5) +
+  facet_wrap(~Scenariusz, ncol = 5, scales = "free_x") +
+  ggtitle("Rozklady estymatorow MLE dla P(X >= 3) - wszystkie scenariusze") +
+  theme_minimal() +
+  theme(legend.position = "none", plot.title = element_text(hjust = 0.5))
+
+# WYKRES METRYK - MSE, Obciążenie, Wariancja
+metryki_binomial_long <- metryki_binomial %>%
+  pivot_longer(cols = c(MSE, Obciazenie, Wariancja), 
+               names_to = "Metryka", values_to = "Wartosc")
+
+metryki_binomial_long$Scenariusz <- factor(metryki_binomial_long$Scenariusz, levels = kolejnosc_scenariuszy)
+
+# DODATKOWO: Wykresy porównawcze w zależności od n i p
+# MSE w zależności od n dla różnych p
+ggplot(metryki_binomial, aes(x = factor(n), y = MSE, fill = factor(p))) +
+  geom_col(position = "dodge") +
+  ggtitle("MSE estymatorow MLE w zaleznosci od n i p") +
+  labs(x = "Wielkosc probki", fill = "p") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))
+
+# Obciążenie w zależności od n dla różnych p
+ggplot(metryki_binomial, aes(x = factor(n), y = Obciazenie, fill = factor(p))) +
+  geom_col(position = "dodge") +
+  ggtitle("Obciazenie estymatorow MLE w zaleznosci od n i p") +
+  labs(x = "Wielkosc probki", fill = "p") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))
+
+# Wariancja w zależności od n dla różnych p
+ggplot(metryki_binomial, aes(x = factor(n), y = Wariancja, fill = factor(p))) +
+  geom_col(position = "dodge") +
+  ggtitle("Wariancja estymatorow MLE w zaleznosci od n i p") +
+  labs(x = "Wielkosc probki", fill = "p") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))
+
+
+```
+
+```{r, echo = FALSE, results = 'asis'}
+
+cat("\\pagebreak")
+
+```
+
+### Wnioski do Zadania 1 - Rozkład dwumianowy
+
+Estymator MLE dla P(X >= 3) w rozkładzie dwumianowym:
+
+1. Wpływ parametru p: Estymator jest najbardziej precyzyjny dla skrajnych wartości p (0.1 i 0.9), gdzie MSE jest najmniejsze. Dla p = 0.5 obserwujemy największą wariancję estymatora.
+
+2. Wpływ rozmiaru próby: Wraz ze wzrostem n z 20 do 100 obserwujemy systematyczną poprawę wszystkich metryk - MSE, obciążenie i wariancja maleją, co potwierdza zgodność estymatora MLE.
+
+3. Obciążenie: Estymator wykazuje małe obciążenie dla dużych i małych wartości p, podczas gdy dla średnich p obciążenie jest nieco większe, ale nadal akceptowalne.
+
+4. Stabilność: Dla dużych prób (n = 100) rozkłady estymatorów są wąskie i symetryczne wokół prawdziwej wartości, co świadczy o dobrych właściwościach asymptotycznych.
+
+```{r, echo = FALSE, results = 'asis'}
+
+cat("\\pagebreak")
+
+```
+
+## Zadanie 2 - Rozkład Poissona
+
+```{r}
+
+# MLE dla Poissona
+mle_poisson <- function(x) {
+  mean(x)
+}
+
+# MLE dla P(X = x)
+mle_poisson_px <- function(x, x_val) {
+  lambda_hat <- mle_poisson(x)
+  dpois(x_val, lambda_hat)
+}
+
+symuluj_poisson <- function(n, lambda, replikacje = 10000) {
+  wyniki_mle_lambda <- numeric(replikacje)
+  wyniki_px_mle <- matrix(NA, nrow = replikacje, ncol = 6)  # dla x=0,...,5
+  colnames(wyniki_px_mle) <- paste0("P(X=", 0:5, ")")
+  
+  for (i in 1:replikacje) {
+    probka <- rpois(n, lambda)
+    
+    # Estymator MLE dla lambda
+    wyniki_mle_lambda[i] <- mle_poisson(probka)
+    
+    # Estymatory P(X = x) - MLE
+    for (x in 0:5) {
+      wyniki_px_mle[i, x+1] <- mle_poisson_px(probka, x)
+    }
+  }
+  
+  # Prawdziwe wartości
+  prawdziwe_px <- dpois(0:5, lambda)
+  
+  # Metryki dla MLE lambda
+  mse_mle_lambda <- mean((wyniki_mle_lambda - lambda)^2)
+  obciazenie_mle_lambda <- mean(wyniki_mle_lambda) - lambda
+  wariancja_mle_lambda <- var(wyniki_mle_lambda)
+  
+  # Metryki dla P(X=x) - MLE
+  mse_px_mle <- numeric(6)
+  for (x in 0:5) {
+    mse_px_mle[x+1] <- mean((wyniki_px_mle[, x+1] - prawdziwe_px[x+1])^2)
+  }
+  
+  return(list(
+    mle_lambda = wyniki_mle_lambda,
+    px_mle = wyniki_px_mle,
+    metryki_lambda = data.frame(
+      Scenariusz = paste("n =", n, "lambda =", lambda),
+      MSE = mse_mle_lambda,
+      Obciazenie = obciazenie_mle_lambda,
+      Wariancja = wariancja_mle_lambda,
+      Prawdziwa_lambda = lambda
+    ),
+    metryki_px = data.frame(
+      x = 0:5,
+      MSE = mse_px_mle,
+      Prawdziwa_Px = prawdziwe_px
+    )
+  ))
+}
+
+scenariusze_poisson <- list(
+  "(1) n=20, lambda=0.5" = list(n = 20, lambda = 0.5),
+  "(2) n=50, lambda=0.5" = list(n = 50, lambda = 0.5),
+  "(3) n=100, lambda=0.5" = list(n = 100, lambda = 0.5),
+  "(4) n=20, lambda=1" = list(n = 20, lambda = 1),
+  "(5) n=50, lambda=1" = list(n = 50, lambda = 1),
+  "(6) n=100, lambda=1" = list(n = 100, lambda = 1),
+  "(7) n=20, lambda=2" = list(n = 20, lambda = 2),
+  "(8) n=50, lambda=2" = list(n = 50, lambda = 2),
+  "(9) n=100, lambda=2" = list(n = 100, lambda = 2),
+  "(10) n=20, lambda=5" = list(n = 20, lambda = 5),
+  "(11) n=50, lambda=5" = list(n = 50, lambda = 5),
+  "(12) n=100, lambda=5" = list(n = 100, lambda = 5)
+)
+
+wyniki_poisson <- list()
+metryki_poisson_lambda <- data.frame()
+metryki_poisson_px <- list()
+
+for (nazwa in names(scenariusze_poisson)) {
+  scenariusz <- scenariusze_poisson[[nazwa]]
+  wynik <- symuluj_poisson(scenariusz$n, scenariusz$lambda)
+  wyniki_poisson[[nazwa]] <- wynik
+  metryki_poisson_lambda <- rbind(metryki_poisson_lambda, wynik$metryki_lambda)
+  metryki_poisson_px[[nazwa]] <- wynik$metryki_px
+}
+
+```
+
+### Wykresy dla Poissona 
+
+```{r}
+
+# Wykres 1: Rozkłady estymatorów MLE dla P(X=x) - x=0,...,5
+wartosci_x_mle <- 0:5
+
+dane_mle_px <- data.frame()
+for (nazwa in names(wyniki_poisson)) {
+  px_data <- wyniki_poisson[[nazwa]]$px_mle
+  for (x_val in wartosci_x_mle) {
+    temp_df <- data.frame(
+      Scenariusz = nazwa,
+      x = paste0("P(X=", x_val, ")"),
+      MLE = px_data[, x_val + 1]
+    )
+    dane_mle_px <- rbind(dane_mle_px, temp_df)
+  }
+}
+
+# Ustawiamy ręcznie kolejność
+kolejnosc_scenariuszy <- c(
+  "(1) n=20, lambda=0.5", "(4) n=20, lambda=1", "(7) n=20, lambda=2", "(10) n=20, lambda=5",
+  "(2) n=50, lambda=0.5", "(5) n=50, lambda=1", "(8) n=50, lambda=2", "(11) n=50, lambda=5", 
+  "(3) n=100, lambda=0.5", "(6) n=100, lambda=1", "(9) n=100, lambda=2", "(12) n=100, lambda=5"
+)
+
+dane_mle_px$Scenariusz <- factor(dane_mle_px$Scenariusz, levels = kolejnosc_scenariuszy)
+
+ggplot(dane_mle_px, aes(x = MLE, color = x, fill = x)) +
+  geom_density(alpha = 0.3) +
+  facet_wrap(~Scenariusz, ncol = 4, scales = "free") +
+  ggtitle("Rozklady estymatorow MLE dla P(X=x) - x=0,...,5") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))
+
+# Wykres 2: MSE dla P(X=x) - x=0,...,5
+dane_px_mse <- data.frame()
+for (nazwa in names(metryki_poisson_px)) {
+  temp_df <- metryki_poisson_px[[nazwa]]
+  temp_df$Scenariusz <- nazwa
+  dane_px_mse <- rbind(dane_px_mse, temp_df)
+}
+
+dane_px_mse$Scenariusz <- factor(dane_px_mse$Scenariusz, levels = kolejnosc_scenariuszy)
+
+ggplot(dane_px_mse, aes(x = factor(x), y = MSE, fill = Scenariusz)) +
+  geom_col(position = "dodge") +
+  facet_wrap(~Scenariusz, ncol = 4) +
+  ggtitle("MSE estymatorow MLE dla P(X=x)") +
+  labs(x = "x") +
+  theme_minimal() +
+  theme(legend.position = "none", plot.title = element_text(hjust = 0.5))
+
+# Wykres 3: Obciążenie dla P(X=x) - x=0,...,5
+dane_px_obciazenie <- data.frame()
+for (nazwa in names(wyniki_poisson)) {
+  temp_df <- data.frame(
+    Scenariusz = nazwa,
+    x = 0:5,
+    Obciazenie = apply(wyniki_poisson[[nazwa]]$px_mle, 2, mean) - dpois(0:5, scenariusze_poisson[[nazwa]]$lambda)
+  )
+  dane_px_obciazenie <- rbind(dane_px_obciazenie, temp_df)
+}
+
+dane_px_obciazenie$Scenariusz <- factor(dane_px_obciazenie$Scenariusz, levels = kolejnosc_scenariuszy)
+
+ggplot(dane_px_obciazenie, aes(x = factor(x), y = Obciazenie, fill = Scenariusz)) +
+  geom_col(position = "dodge") +
+  facet_wrap(~Scenariusz, ncol = 4) +
+  ggtitle("Obciazenie estymatorow MLE dla P(X=x)") +
+  labs(x = "x") +
+  theme_minimal() +
+  theme(legend.position = "none", plot.title = element_text(hjust = 0.5))
+
+# Wykres 4: Wariancja dla P(X=x) - x=0,...,5
+dane_px_wariancja <- data.frame()
+for (nazwa in names(wyniki_poisson)) {
+  temp_df <- data.frame(
+    Scenariusz = nazwa,
+    x = 0:5,
+    Wariancja = apply(wyniki_poisson[[nazwa]]$px_mle, 2, var)
+  )
+  dane_px_wariancja <- rbind(dane_px_wariancja, temp_df)
+}
+
+dane_px_wariancja$Scenariusz <- factor(dane_px_wariancja$Scenariusz, levels = kolejnosc_scenariuszy)
+
+ggplot(dane_px_wariancja, aes(x = factor(x), y = Wariancja, fill = Scenariusz)) +
+  geom_col(position = "dodge") +
+  facet_wrap(~Scenariusz, ncol = 4) +
+  ggtitle("Wariancja estymatorow MLE dla P(X=x)") +
+  labs(x = "x") +
+  theme_minimal() +
+  theme(legend.position = "none", plot.title = element_text(hjust = 0.5))
+
+```
+
+```{r, echo = FALSE, results = 'asis'}
+
+cat("\\pagebreak")
+
+```
+
+### Wnioski do Zadania 2 - Rozkład Poissona
+
+Estymatory MLE dla P(X = x) gdzie x = 0,...,10:
+
+1. Jakość estymacji P(X = x):
+
+- Dla małych $\lambda$ (0.5, 1): Najlepsza estymacja dla x=0,1 gdzie prawdopodobieństwa są największe. Dla x>3 błędy są minimalne, bo prawdziwe P(X=x) prawie = 0.
+
+- Dla średnich $\lambda$ (2): Estymacja najtrudniejsza dla x=1,2,3 gdzie prawdopodobieństwa są rozłożone.
+
+- Dla dużych $\lambda$ (5): Największe błędy dla x=4,5,6 gdzie krzywa prawdopodobieństwa ma maksimum.
+
+2. Wpływ rozmiaru próby n:
+
+- n = 20: Największe MSE, obciążenie i wariancja we wszystkich scenariuszach
+
+- n = 100: Znacząca poprawa precyzji estymatorów
+
+- Większe próby szczególnie pomagają przy estymacji trudniejszych przypadków
+
+3. Własności estymatorów:
+
+- Estymatory MLE dla P(X=x) są praktycznie nieobciążone (obciążenie bliskie 0)
+
+- Ponieważ obciążenie jest bliskie 0, MSE prawie takie same jak Wariancja (dlatego wykresy są podobne)
+
+
+```{r, echo = FALSE, results = 'asis'}
+
+cat("\\pagebreak")
+
+```
+
+## Zadanie 3 - Liczby losowe czy pseudolosowe? (podstawie rozdziału 8.2.1, Koronacki i Mielniczuk (2009), str. 427-429)
+
+### Definicje podstawowe:
+
+**Liczby losowe (prawdziwie losowe):**
+- Generowane na podstawie fizycznych zjawisk losowych
+- Niemożliwe do przewidzenia nawet przy pełnej znajomości warunków początkowych
+- Brak okresowości i struktury deterministycznej
+- Przykłady: szum termiczny, rozpad radioaktywny, szum atmosferyczny
+
+**Liczby pseudolosowe:**
+- Generowane przez deterministyczne algorytmy komputerowe
+- Sekwencja jest w pełni określona przez wartość początkową (ziarno)
+- Posiadają okresowość (choć bardzo długą)
+- Są reprodukowalne - ten sam seed daje identyczną sekwencję
+
+### Argumenty za użyciem liczb pseudolosowych w symulacjach statystycznych:
+
+1. **Reprodukowalność wyników**
+   - Możliwość odtworzenia tych samych wyników przy kolejnych uruchomieniach
+   - Kluczowe dla weryfikacji i walidacji metod statystycznych
+   - Umożliwia porównywanie różnych algorytmów na identycznych danych
+
+2. **Kontrola procesu symulacji**
+   - Możliwość testowania różnych scenariuszy przy zachowaniu kontroli
+   - Debugowanie i znajdowanie błędów w implementacji
+   - Stabilność numeryczna procedur
+
+3. **Efektywność obliczeniowa**
+   - Szybkie generowanie dużych sekwencji liczb
+   - Niskie koszty obliczeniowe w porównaniu z generatorami prawdziwie losowymi
+   - Możliwość równoległego przetwarzania z różnymi seedami
+
+### Wnioski z rozdziału 8.2.1:
+
+Autorzy podkreślają, że w **zastosowaniach statystycznych** preferowane są **liczby pseudolosowe** ze względu na:
+
+- **Jakość generatorów** - współczesne generatory (Mersenne Twister, MRG) mają bardzo dobre właściwości statystyczne
+- **Długi okres** - wystarczający dla większości zastosowań praktycznych
+- **Testy statystyczne** - przechodzą standardowe testy losowości (testy serii, test chi-kwadrat)
+
+### Praktyka w niniejszym raporcie:
+
+W przedstawionych symulacjach użyto liczb **pseudolosowych** z generatora R, co jest zgodne z zaleceniami Koronackiego i Mielniczuka. Użycie `set.seed(67)` zapewnia:
+- Reprodukowalność wszystkich wyników
+- Możliwość weryfikacji obliczeń
+- Stabilność procedur numerycznych
+- Kontrolę nad procesem estymacji
+
+## Zadanie 4 - Rozkład beta
+
+```{r}
+
+## Zadanie 4 - Rozkład beta
+
+# Estymator MLE dla rozkładu Beta(theta, 1)
+mle_beta_theta <- function(x) {
+  n <- length(x)
+  -n / sum(log(x))
+}
+
+# Estymator informacji Fishera dla rozkładu Beta(theta, 1)
+fisher_information_estimator <- function(x) {
+  n <- length(x)
+  n / (sum(log(x)))^2
+}
+
+# Główna symulacja dla Zadania 4
+symuluj_zadanie4 <- function(n, theta, replikacje = 10000) {
+  # Część 1: Estymacja informacji Fishera
+  I_theta_estymatory <- numeric(replikacje)
+  
+  for (i in 1:replikacje) {
+    probka1 <- rbeta(n, shape1 = theta, shape2 = 1)
+    I_theta_estymatory[i] <- fisher_information_estimator(probka1)
+  }
+  
+  # Średni estymator informacji Fishera (zapamiętany wynik)
+  I_theta_srednia <- mean(I_theta_estymatory)
+  
+  # Część 2: Estymacja MLE i obliczenie statystyki Y
+  theta_mle_estymatory <- numeric(replikacje)
+  Y_values <- numeric(replikacje)
+  
+  for (i in 1:replikacje) {
+    probka2 <- rbeta(n, shape1 = theta, shape2 = 1)  # niezależna próba
+    theta_hat <- mle_beta_theta(probka2)
+    theta_mle_estymatory[i] <- theta_hat
+    
+    # Obliczenie statystyki Y
+    Y_values[i] <- sqrt(n * I_theta_srednia) * (theta_hat - theta)
+  }
+  
+  return(list(
+    I_theta_estymatory = I_theta_estymatory,
+    I_theta_srednia = I_theta_srednia,
+    theta_mle = theta_mle_estymatory,
+    Y = Y_values,
+    metryki = data.frame(
+      n = n,
+      theta = theta,
+      I_theta_srednia = I_theta_srednia
+    )
+  ))
+}
+
+# Scenariusze ZGODNIE Z TREŚCIĄ + n=20 i n=100
+scenariusze_zadanie4 <- list(
+  # n=20
+  "(a1) n=20, theta=0.5" = list(n = 20, theta = 0.5),
+  "(b1) n=20, theta=1" = list(n = 20, theta = 1),
+  "(c1) n=20, theta=2" = list(n = 20, theta = 2),
+  "(d1) n=20, theta=5" = list(n = 20, theta = 5),
+  
+  # n=50 (oryginalne z Zadania 4)
+  "(a2) n=50, theta=0.5" = list(n = 50, theta = 0.5),
+  "(b2) n=50, theta=1" = list(n = 50, theta = 1),
+  "(c2) n=50, theta=2" = list(n = 50, theta = 2),
+  "(d2) n=50, theta=5" = list(n = 50, theta = 5),
+  
+  # n=100
+  "(a3) n=100, theta=0.5" = list(n = 100, theta = 0.5),
+  "(b3) n=100, theta=1" = list(n = 100, theta = 1),
+  "(c3) n=100, theta=2" = list(n = 100, theta = 2),
+  "(d3) n=100, theta=5" = list(n = 100, theta = 5)
+)
+
+wyniki_zadanie4 <- list()
+
+for (nazwa in names(scenariusze_zadanie4)) {
+  scenariusz <- scenariusze_zadanie4[[nazwa]]
+  wynik <- symuluj_zadanie4(scenariusz$n, scenariusz$theta)
+  wyniki_zadanie4[[nazwa]] <- wynik
+}
+
+```
+
+### Wykresy dla Beta
+
+```{r}
+
+### Wykresy dla Beta
+
+# Histogramy i wykresy Q-Q dla statystyki Y - WSZYSTKIE SCENARIUSZE
+for (nazwa in names(wyniki_zadanie4)) {
+  Y_data <- wyniki_zadanie4[[nazwa]]$Y
+  
+  # Wybór liczby klas w histogramie - reguła Sturgesa
+  n_classes <- ceiling(log2(length(Y_data))) + 1
+  
+  # Histogram
+  p1 <- ggplot(data.frame(Y = Y_data), aes(x = Y)) +
+    geom_histogram(aes(y = ..density..), bins = n_classes, fill = "lightblue", color = "black", alpha = 0.7) +
+    geom_density(color = "red", linewidth = 1) +
+    stat_function(fun = dnorm, args = list(mean = 0, sd = 1), 
+                  color = "blue", linewidth = 1, linetype = "dashed") +
+    ggtitle(paste("Histogram statystyki Y -", nazwa),
+            subtitle = paste("Liczba klas:", n_classes, "(reguła Sturgesa)")) +
+    theme_minimal()
+  
+  # Wykres Q-Q
+  p2 <- ggplot(data.frame(Y = Y_data), aes(sample = Y)) +
+    geom_qq() +
+    geom_qq_line(color = "red") +
+    ggtitle(paste("Wykres Q-Q statystyki Y -", nazwa)) +
+    theme_minimal()
+  
+  # Wyświetlenie wykresów obok siebie
+  gridExtra::grid.arrange(p1, p2, ncol = 2)
+}
+
+```
+### Objaśnienie oznaczeń:
+
+*Histogramy*
+
+1. Niebieska kreskowana linia - teoretyczny rozkład normalny $N(0,1)$, to jest ideał - jak statystyka $Y$ powinna wyglądać według teorii
+
+2. Czerwona linia - empiryczna gęstość estymowana z danych, to jest rzeczywistość - jak statystyka $Y$ faktycznie wygląda w symulacji
+
+*Wykresy kwantylowo-kwantylowe*
+
+1. Czerwona linia - idealne dopasowanie do rozkładu normalnego, wyznacza linię referencyjną - gdy punkty leżą na tej linii, rozkład jest idealnie normalny
+
+2. Czarne punkty - empiryczne kwantyle vs teoretyczne kwantyle:
+
+- Każdy punkt reprezentuje parę: (kwantyl teoretyczny, kwantyl empiryczny)
+
+- Jeśli punkty układają się wzdłuż czerwonej linii = rozkład jest normalny
+
+### Wnioski do zadania 4 - rozkład Beta
+
+1. Normalność statystyki $Y$:
+
+- Na podstawie wykresów Q-Q i histogramów można stwierdzić, że statystyka $Y = \sqrt{n\widehat{I(\theta)}}(\hat{\theta}-\theta)$ ma rozkład zbliżony do normalnego $N(0,1)$
+
+- Punkty na wykresach Q-Q układają się wzdłuż linii prostej, co świadczy o dobrym dopasowaniu do rozkładu normalnego
+
+- Histogramy mają kształt zbliżony do krzywej dzwonowej rozkładu normalnego
+
+2. Potwierdzenie teorii asymptotycznej:
+
+- Wyniki empirycznie potwierdzają teoretyczne własności estymatorów MLE
+
+- Statystyka $Y$ jest asymptotycznie normalna $N(0,1)$ niezależnie od wartości parametru $\theta$
+
+- Własność ta utrzymuje się dla różnych wartości $\theta$ (0.5, 1, 2, 5)
+
+3. Wybór liczby klas w histogramie:
+
+- Zastosowano regułę Sturgesa: $k = \lceil \log_2(n) \rceil + 1$
+
+- Dla $n = 10000$: $k = \lceil \log_2(10000) \rceil + 1 = 15$ klas
+
+- Reguła Sturgesa zapewnia optymalny balans między szczegółowością a czytelnością
+
+4. Wykresy kwantylowo-kwantylowe:
+
+- Teoretyczne kwantyle obliczane są z rozkładu normalnego $N(0,1)$
+
+- Empiryczne kwantyle statystyki $Y$ są porównywane z teoretycznymi kwantylami normalnymi
+
+- Linia prosta na wykresie Q-Q wskazuje na dobre dopasowanie do rozkładu normalnego
+
+Kluczowy wniosek: Statystyka $Y = \sqrt{n\widehat{I(\theta)}}(\hat{\theta}-\theta)$ ma asymptotycznie rozkład normalny $N(0,1)$, co potwierdza fundamentalne twierdzenie o asymptotycznej normalności estymatorów największej wiarogodności.
+
+## Zadanie 5 - Rozkład Laplace'a
+
+```{r}
+
+# Zadanie 5 + Zadanie 6 - wszystkie rozmiary prób
+
+# Definicje 4 estymatorów
+estymator_srednia <- function(x) {
+  mean(x)  # (i) średnia
+}
+
+estymator_mediana <- function(x) {
+  median(x)  # (ii) mediana - MLE dla Laplace'a
+}
+
+estymator_wazona <- function(x) {
+  # (iii) średnia ważona - używam równych wag
+  n <- length(x)
+  w <- rep(1/n, n)
+  sum(w * x)
+}
+
+estymator_liniowy <- function(x) {
+  # (iv) estymator liniowy z wagami normalnymi
+  n <- length(x)
+  x_sorted <- sort(x)
+  w <- numeric(n)
+  
+  for (i in 1:n) {
+    w[i] <- dnorm(qnorm((i-1)/n)) - dnorm(qnorm(i/n))
+  }
+  
+  sum(w * x_sorted)
+}
+
+# Główna symulacja z 4 estymatorami
+symuluj_laplace_complete <- function(n, theta, sigma, replikacje = 10000) {
+  wyniki_est1 <- numeric(replikacje)  # średnia
+  wyniki_est2 <- numeric(replikacje)  # mediana
+  wyniki_est3 <- numeric(replikacje)  # średnia ważona
+  wyniki_est4 <- numeric(replikacje)  # liniowy
+  
+  for (i in 1:replikacje) {
+    probka <- extraDistr::rlaplace(n, mu = theta, sigma = sigma)
+    
+    wyniki_est1[i] <- estymator_srednia(probka)
+    wyniki_est2[i] <- estymator_mediana(probka)
+    wyniki_est3[i] <- estymator_wazona(probka)
+    wyniki_est4[i] <- estymator_liniowy(probka)
+  }
+  
+  # Funkcja do obliczania metryk
+  oblicz_metryki <- function(estymator, nazwa) {
+    mse <- mean((estymator - theta)^2)
+    obciazenie <- mean(estymator) - theta
+    wariancja <- var(estymator)
+    
+    data.frame(
+      Estymator = nazwa,
+      MSE = mse,
+      Obciazenie = obciazenie,
+      Wariancja = wariancja
+    )
+  }
+  
+  metryki <- rbind(
+    oblicz_metryki(wyniki_est1, "Średnia"),
+    oblicz_metryki(wyniki_est2, "Mediana (MLE)"),
+    oblicz_metryki(wyniki_est3, "Średnia ważona"),
+    oblicz_metryki(wyniki_est4, "Liniowy z wagami normalnymi")
+  )
+  
+  metryki$Scenariusz <- paste("n =", n, "theta =", theta, "sigma =", sigma)
+  metryki$n <- n
+  metryki$theta <- theta
+  metryki$sigma <- sigma
+  
+  return(list(
+    est1 = wyniki_est1,
+    est2 = wyniki_est2,
+    est3 = wyniki_est3,
+    est4 = wyniki_est4,
+    metryki = metryki
+  ))
+}
+
+# Scenariusze ZGODNIE Z TREŚCIĄ ZADANIA 5 + dodatkowe n=20 i n=100 z Zadania 6
+scenariusze_laplace_complete <- list(
+  # n=20
+  "(a1) n=20, theta=1, sigma=1" = list(n = 20, theta = 1, sigma = 1),
+  "(b1) n=20, theta=4, sigma=1" = list(n = 20, theta = 4, sigma = 1),
+  "(c1) n=20, theta=1, sigma=2" = list(n = 20, theta = 1, sigma = 2),
+  
+  # n=50 (oryginalne z Zadania 5)
+  "(a2) n=50, theta=1, sigma=1" = list(n = 50, theta = 1, sigma = 1),
+  "(b2) n=50, theta=4, sigma=1" = list(n = 50, theta = 4, sigma = 1),
+  "(c2) n=50, theta=1, sigma=2" = list(n = 50, theta = 1, sigma = 2),
+  
+  # n=100
+  "(a3) n=100, theta=1, sigma=1" = list(n = 100, theta = 1, sigma = 1),
+  "(b3) n=100, theta=4, sigma=1" = list(n = 100, theta = 4, sigma = 1),
+  "(c3) n=100, theta=1, sigma=2" = list(n = 100, theta = 1, sigma = 2)
+)
+
+wyniki_laplace_complete <- list()
+metryki_laplace_complete <- data.frame()
+
+for (nazwa in names(scenariusze_laplace_complete)) {
+  scenariusz <- scenariusze_laplace_complete[[nazwa]]
+  wynik <- symuluj_laplace_complete(scenariusz$n, scenariusz$theta, scenariusz$sigma)
+  wyniki_laplace_complete[[nazwa]] <- wynik
+  metryki_laplace_complete <- rbind(metryki_laplace_complete, wynik$metryki)
+}
+
+```
+
+### Wykresy dla Laplace'a
+
+```{r}
+
+# WYKRES 1: Rozkłady wszystkich 4 estymatorów (dla przykładowych scenariuszy)
+# Wybieramy po jednym scenariuszu z każdego n dla czytelności
+scenariusze_przykladowe <- c("(a1) n=20, theta=1, sigma=1", "(a2) n=50, theta=1, sigma=1", "(a3) n=100, theta=1, sigma=1")
+
+dane_przykladowe <- data.frame()
+for (nazwa in scenariusze_przykladowe) {
+  temp_df <- data.frame(
+    Scenariusz = nazwa,
+    Średnia = wyniki_laplace_complete[[nazwa]]$est1,
+    Mediana = wyniki_laplace_complete[[nazwa]]$est2,
+    Średnia_wazona = wyniki_laplace_complete[[nazwa]]$est3,
+    Liniowy = wyniki_laplace_complete[[nazwa]]$est4
+  ) %>%
+    pivot_longer(cols = -Scenariusz, names_to = "Estymator", values_to = "Wartosc")
+  dane_przykladowe <- rbind(dane_przykladowe, temp_df)
+}
+
+ggplot(dane_przykladowe, aes(x = Wartosc, fill = Estymator)) +
+  geom_density(alpha = 0.5) +
+  facet_grid(Estymator ~ Scenariusz, scales = "free") +
+  ggtitle("Rozklady 4 estymatorów parametru theta - przykładowe scenariusze") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5))
+
+# WYKRES 2: MSE dla 4 estymatorów we wszystkich scenariuszach
+ggplot(metryki_laplace_complete, aes(x = Scenariusz, y = MSE, fill = Estymator)) +
+  geom_col(position = "dodge") +
+  ggtitle("MSE 4 estymatorów parametru theta - wszystkie scenariusze") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), plot.title = element_text(hjust = 0.5))
+
+# WYKRES 3: Obciążenie dla 4 estymatorów we wszystkich scenariuszach
+ggplot(metryki_laplace_complete, aes(x = Scenariusz, y = Obciazenie, fill = Estymator)) +
+  geom_col(position = "dodge") +
+  ggtitle("Obciążenie 4 estymatorów parametru theta - wszystkie scenariusze") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), plot.title = element_text(hjust = 0.5))
+
+# WYKRES 4: Wariancja dla 4 estymatorów we wszystkich scenariuszach
+ggplot(metryki_laplace_complete, aes(x = Scenariusz, y = Wariancja, fill = Estymator)) +
+  geom_col(position = "dodge") +
+  ggtitle("Wariancja 4 estymatorów parametru theta - wszystkie scenariusze") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), plot.title = element_text(hjust = 0.5))
+
+```
+
+### Wnioski do Zadania 5 - Rozkład Laplace'a
+
+Porównanie 4 estymatorów parametru $\theta$:
+
+*Optymalny estymator:*
+
+- Mediana jest najlepszym estymatorem parametru $\theta$ w rozkładzie Laplace'a.
+Ma najmniejsze MSE, obciążenie i wariancję we wszystkich scenariuszach
+
+- Jest to zgodne z teorią - dla rozkładu Laplace'a estymator MLE parametru przesunięcia to mediana
+
+*Ranking estymatorów (od najlepszego do najgorszego):*
+
+1. Mediana (MLE) - najodporniejsza na grube ogony rozkładu
+
+2. Estymator liniowy z wagami normalnymi - drugi najlepszy, dobre właściwości asymptotyczne
+
+3. Średnia ważona - nieco lepsza od średniej, ale nadal wrażliwa
+
+4. Średnia arytmetyczna - najgorsza, bardzo wrażliwa na wartości skrajne
+
+*Wpływ parametrów rozkładu:*
+
+- Większe $\sigma$ (rozrzut) zwiększa MSE wszystkich estymatorów
+
+- Wartość $\theta$ nie wpływa znacząco na względną efektywność estymatorów
+
+- Większe n poprawia precyzję wszystkich estymatorów, ale ranking pozostaje ten sam
+
+*Własności estymatorów:*
+
+- Mediana: nieobciążona, odporna, minimalna wariancja dla rozkładu Laplace'a
+
+- Średnia: obciążona, bardzo wrażliwa na wartości odstające
+
+- Estymator liniowy: dobre właściwości kompromisowe
+
+- Średnia ważona: podobna do średniej, niewielka poprawa
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+
+```
+
+# Wnioski końcowe
+
+1. Uniwersalność MLE: Estymatory największej wiarogodności wykazują dobre właściwości asymptotyczne niezależnie od rozkładu, potwierdzając ich fundamentalne znaczenie w statystyce matematycznej.
+
+2. Wpływ rozmiaru próby: We wszystkich zadaniach obserwowano systematyczną poprawę właściwości estymatorów wraz ze wzrostem n, co potwierdza ich zgodność.
+
+3. Zależność od rozkładu: Wyniki podkreślają znaczenie dostosowania metody estymacji do charakterystyki rozkładu - co jest optymalne dla jednego rozkładu może być nieefektywne dla innego.
+
+4. Weryfikacja teorii: Symulacje komputerowe stanowią potężne narzędzie do empirycznej weryfikacji twierdzeń statystycznych, pozwalając na obserwację zachowania estymatorów w warunkach kontrolowanych.
+
+5. Przeprowadzone badania potwierdzają wartość metod symulacyjnych w statystyce matematycznej oraz znaczenie właściwego doboru estymatorów do charakterystyki analizowanego rozkładu prawdopodobieństwa.

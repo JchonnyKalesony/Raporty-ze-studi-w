@@ -1,0 +1,628 @@
+---
+title: "Raport 5 z modeli liniowych"
+author: "Maximilian Rudnik"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output: 
+  pdf_document:
+    toc: TRUE
+    toc_depth: 3
+    number_sections: TRUE
+    latex_engine: xelatex
+    keep_tex: false
+header-includes:
+   - \usepackage{polski}
+   - \usepackage{amsmath}
+   - \usepackage{amssymb}
+   - \usepackage{booktabs}
+   - \usepackage{caption}
+   - \usepackage{float}
+   - \floatplacement{figure}{htbp}
+   - \usepackage{graphicx}
+   - \captionsetup[figure]{labelfont=bf}
+   - \captionsetup[table]{labelfont=bf}
+   - \usepackage{needspace}
+   - \raggedbottom
+---
+
+\pagenumbering{arabic}
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.pos = "H",
+  out.width = "90%"
+)
+
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(gridExtra)
+library(MASS)
+library(car)
+library(kableExtra)
+
+set.seed(123)
+```
+
+\newpage
+
+# Wprowadzenie
+
+Niniejszy raport zawiera analizę danych dotyczących studentów informatyki w USA z pliku csdata.txt. Dane obejmują 224 obserwacje z następującymi zmiennymi:
+
+- **GPA** - średnia ocen z trzech semestrów
+- **HSM** - wynik z matematyki w szkole średniej
+- **HSS** - średnia ocen z przedmiotów ścisłych w szkole średniej
+- **HSE** - wynik z języka angielskiego w szkole średniej
+- **SATM** - wynik z matematyki z testu SAT
+- **SATV** - wynik werbalny z testu SAT
+- **SEX** - płeć (1 dla mężczyzn, 2 dla kobiet)
+
+```{r dane}
+# Wczytanie danych z pliku csdata.txt
+dane <- read.table("csdata.txt", 
+                   col.names = c("ID", "GPA", "HSM", "HSS", "HSE", 
+                                 "SATM", "SATV", "SEX"))
+
+# Przekształcenie SEX na zmienną kategoryczną
+dane$SEX <- factor(dane$SEX, levels = c(1, 2), 
+                   labels = c("Mężczyzna", "Kobieta"))
+```
+
+```{r podsumowanie}
+kable(summary(dane[, c("GPA", "HSM", "HSS", "HSE", "SATM", "SATV", "SEX")]), 
+      booktabs = TRUE,
+      caption = "Statystyki opisowe zmiennych")
+```
+
+\newpage
+
+# Zadanie 4 - Porównanie dwóch modeli regresji
+
+## Przeprowadzenie następujących dwóch regresji
+
+### Model (i): GPA ~ HSM + HSS + HSE
+
+```{r model_i}
+# Model (i) - GPA przewidywane przez HSM, HSS, HSE
+model_i <- lm(GPA ~ HSM + HSS + HSE, data = dane)
+```
+
+```{r}
+summary(model_i)
+```
+
+### Model (ii): GPA ~ SATM + SATV + HSM + HSS + HSE
+
+```{r model_ii}
+# Model (ii) - GPA przewidywane przez SATM, SATV, HSM, HSS, HSE
+model_ii <- lm(GPA ~ SATM + SATV + HSM + HSS + HSE, data = dane)
+```
+
+```{r}
+summary(model_ii)
+```
+
+## Różnica między statystykami SSE dla dwóch modeli
+
+```{r sse_diff}
+# Obliczenie SSE dla obu modeli
+sse_i <- sum(residuals(model_i)^2)
+sse_ii <- sum(residuals(model_ii)^2)
+roznica_sse <- sse_i - sse_ii
+
+porownanie_sse <- data.frame(
+  Model = c("Model (i): GPA ~ HSM + HSS + HSE",
+            "Model (ii): GPA ~ SATM + SATV + HSM + HSS + HSE",
+            "Różnica (SSE_i - SSE_ii)"),
+  SSE = c(sse_i, sse_ii, roznica_sse)
+)
+
+kable(porownanie_sse, booktabs = TRUE, digits = 4,
+      caption = "Porównanie sum kwadratów reszt (SSE)")
+```
+
+Różnica między SSE wynosi **`r round(roznica_sse, 4)`**. Dodatnia wartość oznacza, że model (ii) ma mniejsze SSE, czyli lepsze dopasowanie.
+
+## Statystyka F do testowania hipotezy zerowej
+
+Konstruujemy statystykę F do testowania hipotezy zerowej, że współczynniki przy dwóch zmiennych SAT są równe zero (w modelu z pięcioma predyktorami).
+
+```{r test_f_manual}
+# Parametry do obliczenia statystyki F
+n <- nrow(dane)
+p_i <- length(coef(model_i))  # liczba parametrów w modelu (i)
+p_ii <- length(coef(model_ii))  # liczba parametrów w modelu (ii)
+
+# Statystyka F
+f_stat <- ((sse_i - sse_ii) / (p_ii - p_i)) / (sse_ii / (n - p_ii))
+
+# Stopnie swobody
+df1 <- p_ii - p_i
+df2 <- n - p_ii
+
+# Wartość p
+p_value <- pf(f_stat, df1, df2, lower.tail = FALSE)
+
+wynik_f <- data.frame(
+  Miara = c("SSE model (i)", "SSE model (ii)", "Różnica SSE", 
+            "Statystyka F", "df licznik", "df mianownik", "Wartość p"),
+  Wartość = c(sse_i, sse_ii, roznica_sse, f_stat, df1, df2, p_value)
+)
+
+kable(wynik_f, booktabs = TRUE, digits = 4,
+      caption = "Obliczenie statystyki F")
+```
+
+**Interpretacja:** Statystyka F = `r round(f_stat, 4)` z wartością p = `r round(p_value, 4)`. Jeśli p < 0.05, odrzucamy hipotezę zerową i wnioskujemy, że zmienne SATM i SATV istotnie poprawiają model.
+
+## Użycie funkcji anova do obliczenia tej samej statystyki testowej
+
+```{r anova_porownanie}
+# Test F za pomocą funkcji anova
+test_anova <- anova(model_i, model_ii)
+```
+
+```{r}
+kable(test_anova, booktabs = TRUE, digits = 4,
+      caption = "Test F za pomocą funkcji anova()")
+```
+
+Funkcja `anova()` daje identyczny wynik: F = `r round(test_anova$F[2], 4)`, p = `r round(test_anova$'Pr(>F)'[2], 4)`.
+
+\newpage
+
+# Zadanie 5 - Regresja z kolejnością zmiennych
+
+```{r model_pelny}
+# Model z wszystkimi zmiennymi w kolejności: SATM, SATV, HSM, HSS, HSE
+model_full <- lm(GPA ~ SATM + SATV + HSM + HSS + HSE + SEX, data = dane)
+```
+
+```{r}
+summary(model_full)
+```
+
+## Co można wnioskować o modelu na podstawie wyników sum I typu i II typu?
+
+```{r anova_typy}
+# ANOVA typu I (sekwencyjna)
+anova_typ1 <- anova(model_full)
+
+# ANOVA typu II
+anova_typ2 <- Anova(model_full, type = "II")
+```
+
+**ANOVA typu I (sekwencyjna):**
+
+```{r}
+kable(anova_typ1, booktabs = TRUE, digits = 4,
+      caption = "ANOVA typu I - sumy kwadratów sekwencyjne")
+```
+
+**ANOVA typu II:**
+
+```{r}
+kable(anova_typ2, booktabs = TRUE, digits = 4,
+      caption = "ANOVA typu II - sumy kwadratów częściowe")
+```
+
+**Wnioski:**
+
+- **Suma kwadratów typu I** zależy od kolejności dodawania zmiennych do modelu. Każda zmienna jest oceniana po uwzględnieniu tylko tych zmiennych, które zostały dodane wcześniej.
+- **Suma kwadratów typu II** ocenia każdą zmienną po uwzględnieniu wszystkich innych zmiennych w modelu (niezależnie od kolejności).
+- Sumy typu I sumują się do całkowitej SSM (suma kwadratów modelu), sumy typu II nie.
+- Różnice między typami wskazują na korelacje między predyktorami.
+
+## Sprawdzenie różnicy SSM dla zmiennej HSM
+
+Sprawdzamy czy suma kwadratów typu I dla zmiennej HSM jest różnicą statystyk SSM dla dwóch modeli:
+- Model 1: GPA ~ SATM + SATV  
+- Model 2: GPA ~ SATM + SATV + HSM
+
+```{r hsm_sprawdzenie}
+# Model bez HSM
+model_bez_hsm <- lm(GPA ~ SATM + SATV, data = dane)
+
+# Model z HSM  
+model_z_hsm <- lm(GPA ~ SATM + SATV + HSM, data = dane)
+
+# SSM dla obu modeli
+ssm_bez <- sum((fitted(model_bez_hsm) - mean(dane$GPA))^2)
+ssm_z <- sum((fitted(model_z_hsm) - mean(dane$GPA))^2)
+roznica_ssm <- ssm_z - ssm_bez
+
+# SS dla HSM z ANOVA typu I
+anova_temp <- anova(model_z_hsm)
+ss_hsm_typ1 <- anova_temp["HSM", "Sum Sq"]
+```
+
+```{r}
+wynik_hsm <- data.frame(
+  Miara = c("SSM model bez HSM (SATM + SATV)",
+            "SSM model z HSM (SATM + SATV + HSM)",
+            "Różnica SSM",
+            "SS dla HSM z ANOVA typu I",
+            "Czy są równe?"),
+  Wartość = c(ssm_bez, ssm_z, roznica_ssm, ss_hsm_typ1, 
+              ifelse(abs(roznica_ssm - ss_hsm_typ1) < 0.001, "TAK", "NIE"))
+)
+
+kable(wynik_hsm, booktabs = TRUE, digits = 4,
+      caption = "Sprawdzenie równości różnicy SSM i SS typu I dla HSM")
+```
+
+**Wniosek:** Różnica SSM (`r round(roznica_ssm, 4)`) jest równa sumie kwadratów typu I dla HSM (`r round(ss_hsm_typ1, 4)`), co potwierdza, że suma kwadratów typu I reprezentuje przyrost wyjaśnionej wariancji po dodaniu zmiennej do modelu.
+
+## Czy istnieją predyktory, dla których sumy I typu i II typu są takie same?
+
+```{r porownanie_typ_sum}
+# Porównanie sum dla każdej zmiennej
+zmienne <- c("SATM", "SATV", "HSM", "HSS", "HSE", "SEX")
+
+porownanie <- data.frame(
+  Zmienna = zmienne,
+  SS_Typ_I = anova_typ1[zmienne, "Sum Sq"],
+  SS_Typ_II = anova_typ2[zmienne, "Sum Sq"],
+  Różnica = abs(anova_typ1[zmienne, "Sum Sq"] - anova_typ2[zmienne, "Sum Sq"]),
+  Identyczne = ifelse(abs(anova_typ1[zmienne, "Sum Sq"] - 
+                          anova_typ2[zmienne, "Sum Sq"]) < 0.001, "TAK", "NIE")
+)
+
+kable(porownanie, booktabs = TRUE, digits = 4, row.names = FALSE,
+      caption = "Porównanie sum kwadratów typu I i II")
+```
+
+**Wyjaśnienie:** Sumy typu I i II są identyczne dla zmiennej, gdy nie jest ona skorelowana z innymi predyktorami już obecnymi w modelu. Zmienna SEX ma największą szansę mieć identyczne sumy, ponieważ jest zmienną kategoryczną i prawdopodobnie mniej skorelowaną z pozostałymi predyktorami.
+
+\newpage
+
+# Zadanie 6 - Utworzenie nowej zmiennej SAT
+
+```{r sat_zmienna}
+# Utworzenie zmiennej SAT jako suma SATM i SATV
+dane$SAT <- dane$SATM + dane$SATV
+
+# Próba zbudowania modelu z trzema zmiennymi
+model_sat <- lm(GPA ~ SATM + SATV + SAT, data = dane)
+```
+
+```{r}
+summary(model_sat)
+```
+
+**Wyjaśnienie wyniku:**
+
+Model zawiera ostrzeżenie o współliniowości. R automatycznie usuwa zmienną SAT z modelu (współczynnik = NA), ponieważ wykryto **doskonałą współliniowość**.
+
+Zmienna SAT jest dokładną liniową kombinacją SATM i SATV:
+$$SAT = SATM + SATV$$
+
+To oznacza, że macierz $X^TX$ jest osobliwa (jej wyznacznik = 0) i nie można obliczyć $(X^TX)^{-1}$, co uniemożliwia estymację metodą najmniejszych kwadratów. R automatycznie wykrywa tę sytuację i eliminuje nadmiarową zmienną.
+
+W praktyce, jeśli próbowalibyśmy oszacować wszystkie trzy współczynniki, mielibyśmy nieskończenie wiele rozwiązań spełniających równanie:
+$$\beta_{SATM} + \beta_{SATV} - \beta_{SAT} = 0$$
+
+\newpage
+
+# Zadanie 7 - Diagnostyka modelu regresji
+
+Do diagnostyki używamy modelu z wszystkimi zmiennymi (bez SAT):
+
+```{r model_diagnostyczny}
+model_diag <- lm(GPA ~ HSM + HSS + HSE + SATM + SATV + SEX, data = dane)
+```
+
+## Partial regression plots
+
+```{r partial_plots, fig.height=8, fig.width=10}
+par(mfrow = c(2, 3))
+avPlots(model_diag, main = "")
+```
+
+**Interpretacja wykresów partial regression:**
+
+Wykresy pokazują związek między GPA a każdą zmienną po usunięciu efektu pozostałych predyktorów. Można zaobserwować:
+
+- **Liniowość**: Większość punktów układa się wzdłuż linii regresji, co potwierdza założenie liniowości
+- **Obserwacje odstające**: Widoczne są pojedyncze punkty znacznie odbiegające od linii trendu
+- **Obserwacje wpływowe**: Punkty na brzegach wykresów (wysokie leverage) mogą mieć duży wpływ na współczynniki
+
+Nachylenie każdej linii odpowiada współczynnikowi regresji dla danej zmiennej w pełnym modelu.
+
+## Reszty studentyzowane
+
+```{r reszty_student, fig.height=5, fig.width=10}
+# Obliczenie reszt
+reszty_wewn <- rstandard(model_diag)
+reszty_zewn <- rstudent(model_diag)
+
+par(mfrow = c(1, 2))
+
+# Reszty wewnętrzne
+plot(fitted(model_diag), reszty_wewn,
+     xlab = "Wartości dopasowane", 
+     ylab = "Reszty studentyzowane wewnętrzne",
+     main = "Reszty wewnętrzne",
+     pch = 19, col = "steelblue")
+abline(h = c(-2, 0, 2), lty = c(2, 1, 2), col = c("red", "black", "red"))
+
+# Reszty zewnętrzne
+plot(fitted(model_diag), reszty_zewn,
+     xlab = "Wartości dopasowane",
+     ylab = "Reszty studentyzowane zewnętrzne", 
+     main = "Reszty zewnętrzne",
+     pch = 19, col = "darkgreen")
+abline(h = c(-2, 0, 2), lty = c(2, 1, 2), col = c("red", "black", "red"))
+```
+
+```{r identyfikacja_odstajacych}
+# Identyfikacja obserwacji odstających (|reszta| > 2)
+odstajace_wewn <- which(abs(reszty_wewn) > 2)
+odstajace_zewn <- which(abs(reszty_zewn) > 2)
+```
+
+**Interpretacja reszt studentyzowanych:**
+
+**Reszty wewnętrzne (internally studentized):**
+
+- Standaryzowane reszty z wykorzystaniem wszystkich obserwacji
+- Obserwacje odstające (|reszta| > 2): `r paste(odstajace_wewn, collapse=", ")`
+- Liczba obserwacji odstających: `r length(odstajace_wewn)` z `r nrow(dane)` (`r round(100*length(odstajace_wewn)/nrow(dane), 1)`%)
+
+**Reszty zewnętrzne (externally studentized):**
+
+- Obliczone po usunięciu danej obserwacji - bardziej wrażliwe na outliers
+- Obserwacje odstające (|reszta| > 2): `r paste(odstajace_zewn, collapse=", ")`  
+- Liczba obserwacji odstających: `r length(odstajace_zewn)` z `r nrow(dane)` (`r round(100*length(odstajace_zewn)/nrow(dane), 1)`%)
+
+Różnica między resztami wewnętrznymi a zewnętrznymi jest widoczna dla obserwacji wpływowych - reszty zewnętrzne mogą być znacznie większe.
+
+## DFFITS
+
+```{r dffits_analiza, fig.height=5}
+# Obliczenie DFFITS
+dffits_val <- dffits(model_diag)
+n <- nrow(dane)
+p <- length(coef(model_diag))
+prog_dffits <- 2 * sqrt(p / n)
+
+plot(1:n, dffits_val,
+     xlab = "Numer obserwacji",
+     ylab = "DFFITS",
+     main = "DFFITS - wpływ na wartości dopasowane",
+     pch = 19, col = "purple")
+abline(h = c(-prog_dffits, 0, prog_dffits), 
+       lty = c(2, 1, 2), col = c("red", "black", "red"))
+
+# Identyfikacja wpływowych obserwacji
+wplywowe_dffits <- which(abs(dffits_val) > prog_dffits)
+```
+
+**Interpretacja DFFITS:**
+
+DFFITS mierzy wpływ obserwacji na jej własną wartość dopasowaną.
+
+- **Próg**: ±`r round(prog_dffits, 3)` (czyli $2\sqrt{p/n} = 2\sqrt{`r p`/`r n`}$)
+- **Obserwacje wpływowe** (|DFFITS| > próg): `r paste(head(wplywowe_dffits, 10), collapse=", ")` `r ifelse(length(wplywowe_dffits) > 10, paste0("... i ", length(wplywowe_dffits) - 10, " innych"), "")`
+- **Liczba wpływowych**: `r length(wplywowe_dffits)` z `r n` obserwacji (`r round(100*length(wplywowe_dffits)/n, 1)`%)
+
+```{r tabela_dffits}
+# Top 5 najbardziej wpływowych według DFFITS
+top_dffits <- head(order(abs(dffits_val), decreasing = TRUE), 5)
+df_dffits <- data.frame(
+  Obserwacja = top_dffits,
+  DFFITS = dffits_val[top_dffits],
+  GPA = dane$GPA[top_dffits],
+  Dopasowana = fitted(model_diag)[top_dffits]
+)
+
+kable(df_dffits, booktabs = TRUE, digits = 4, row.names = FALSE,
+      caption = "Top 5 obserwacji według DFFITS")
+```
+
+Obserwacje te mają największy wpływ na swoje przewidywane wartości.
+
+## Odległość Cooka
+
+```{r cooks_analiza, fig.height=5}
+# Odległość Cooka
+cooks <- cooks.distance(model_diag)
+prog_cook <- 4 / n
+
+plot(1:n, cooks,
+     xlab = "Numer obserwacji",
+     ylab = "Odległość Cooka",
+     main = "Odległość Cooka - wpływ na wszystkie współczynniki",
+     pch = 19, col = "firebrick")
+abline(h = prog_cook, lty = 2, col = "red", lwd = 2)
+
+# Identyfikacja wpływowych
+wplywowe_cook <- which(cooks > prog_cook)
+```
+
+**Interpretacja odległości Cooka:**
+
+Odległość Cooka mierzy łączny wpływ obserwacji na wszystkie współczynniki regresji.
+
+- **Próg**: `r round(prog_cook, 4)` (czyli 4/n = 4/`r n`)
+- **Obserwacje wpływowe** (D > próg): `r paste(head(wplywowe_cook, 10), collapse=", ")` `r ifelse(length(wplywowe_cook) > 10, paste0("... i ", length(wplywowe_cook) - 10, " innych"), "")`
+- **Liczba wpływowych**: `r length(wplywowe_cook)` z `r n` obserwacji (`r round(100*length(wplywowe_cook)/n, 1)`%)
+
+```{r tabela_cook}
+# Top 5 według odległości Cooka
+top_cook <- head(order(cooks, decreasing = TRUE), 5)
+df_cook <- data.frame(
+  Obserwacja = top_cook,
+  Odległość_Cooka = cooks[top_cook],
+  GPA = dane$GPA[top_cook],
+  SATM = dane$SATM[top_cook],
+  SATV = dane$SATV[top_cook]
+)
+
+kable(df_cook, booktabs = TRUE, digits = 4, row.names = FALSE,
+      caption = "Top 5 obserwacji według odległości Cooka")
+```
+
+Obserwacje o wysokiej odległości Cooka mogą znacząco wpływać na estymację wszystkich parametrów modelu.
+
+## DFBETA
+
+```{r dfbeta_analiza, fig.height=8, fig.width=10}
+# DFBETA
+dfbeta_val <- dfbetas(model_diag)
+prog_dfbeta <- 2 / sqrt(n)
+
+par(mfrow = c(2, 4))
+for(i in 1:ncol(dfbeta_val)) {
+  plot(1:n, dfbeta_val[, i],
+       xlab = "Numer obserwacji",
+       ylab = "DFBETA",
+       main = colnames(dfbeta_val)[i],
+       pch = 19, col = "darkorange")
+  abline(h = c(-prog_dfbeta, 0, prog_dfbeta),
+         lty = c(2, 1, 2), col = c("red", "black", "red"))
+}
+```
+
+**Interpretacja DFBETA:**
+
+DFBETA mierzy wpływ każdej obserwacji na poszczególne współczynniki.
+
+- **Próg**: ±`r round(prog_dfbeta, 3)` (czyli $2/\sqrt{n} = 2/\sqrt{`r n`}$)
+
+```{r tabela_dfbeta}
+# Dla każdego współczynnika - obserwacja o największym |DFBETA|
+max_dfbeta <- apply(abs(dfbeta_val), 2, which.max)
+df_dfbeta <- data.frame(
+  Współczynnik = colnames(dfbeta_val),
+  Obserwacja = max_dfbeta,
+  DFBETA = sapply(1:ncol(dfbeta_val), function(i) dfbeta_val[max_dfbeta[i], i])
+)
+
+kable(df_dfbeta, booktabs = TRUE, digits = 4, row.names = FALSE,
+      caption = "Obserwacje o największym wpływie na każdy współczynnik")
+```
+
+Różne obserwacje wpływają na różne współczynniki, co wskazuje na stabilność modelu lub jej brak.
+
+## Tolerancja
+
+```{r tolerancja_analiza}
+# VIF i tolerancja
+vif_val <- vif(model_diag)
+tolerancja <- 1 / vif_val
+
+df_vif <- data.frame(
+  Zmienna = names(vif_val),
+  VIF = vif_val,
+  Tolerancja = tolerancja,
+  Ocena = ifelse(vif_val > 10, "Problematyczna współliniowość",
+                 ifelse(vif_val > 5, "Umiarkowana współliniowość", 
+                        "Brak problemu"))
+)
+
+kable(df_vif, booktabs = TRUE, digits = 4, row.names = FALSE,
+      caption = "VIF i tolerancja dla zmiennych w modelu")
+```
+
+**Interpretacja tolerancji:**
+
+- **Tolerancja** = $1 - R^2$ z regresji danej zmiennej na pozostałe predyktory
+- Niska tolerancja (< 0.1) lub wysoki VIF (> 10) wskazuje na współliniowość
+- W naszym modelu `r ifelse(any(vif_val > 10), "występuje problem współliniowości", "nie występują poważne problemy współliniowości")`
+
+**Jaka wartość tolerancji jest dla modelu z zadania 6?**
+
+W modelu z zadania 6 (GPA ~ SATM + SATV + SAT), gdzie SAT = SATM + SATV:
+
+- Tolerancja dla wszystkich trzech zmiennych wyniosłaby **0** (teoretycznie)
+- VIF byłoby **nieskończone** (praktycznie nieobliczalne)
+- To wynika z doskonałej współliniowości - istnieje dokładna zależność liniowa między zmiennymi
+
+## Wybór najlepszego modelu - kryteria AIC, BIC, Cp Mallowsa
+
+```{r wybor_modelu}
+# Różne modele do porównania
+m1 <- lm(GPA ~ HSM + HSS + HSE, data = dane)
+m2 <- lm(GPA ~ SATM + SATV, data = dane)
+m3 <- lm(GPA ~ SATM + SATV + HSM + HSS + HSE, data = dane)
+m4 <- lm(GPA ~ HSM + HSS + HSE + SATM + SATV + SEX, data = dane)
+
+# Funkcja Cp Mallowsa
+cp_mallows <- function(model, full_model) {
+  n <- nrow(model$model)
+  p <- length(coef(model))
+  sse <- sum(residuals(model)^2)
+  mse_full <- sum(residuals(full_model)^2) / (nrow(full_model$model) - length(coef(full_model)))
+  cp <- sse / mse_full - n + 2 * p
+  return(cp)
+}
+
+# Porównanie modeli
+porownanie_modeli <- data.frame(
+  Model = c("HSM + HSS + HSE",
+            "SATM + SATV",
+            "SATM + SATV + HSM + HSS + HSE",
+            "Wszystkie (z SEX)"),
+  p = c(length(coef(m1)), length(coef(m2)), 
+        length(coef(m3)), length(coef(m4))),
+  AIC = c(AIC(m1), AIC(m2), AIC(m3), AIC(m4)),
+  BIC = c(BIC(m1), BIC(m2), BIC(m3), BIC(m4)),
+  Cp = c(cp_mallows(m1, m4), cp_mallows(m2, m4), 
+         cp_mallows(m3, m4), length(coef(m4))),
+  R2_adj = c(summary(m1)$adj.r.squared, summary(m2)$adj.r.squared,
+             summary(m3)$adj.r.squared, summary(m4)$adj.r.squared)
+)
+
+kable(porownanie_modeli, booktabs = TRUE, digits = 3, row.names = FALSE,
+      caption = "Porównanie modeli według różnych kryteriów")
+```
+
+**Wybór najlepszego modelu:**
+
+```{r wybor_najlepszego}
+# Najlepszy według BIC (preferowane kryterium)
+idx_bic <- which.min(porownanie_modeli$BIC)
+najlepszy <- porownanie_modeli$Model[idx_bic]
+```
+
+Według **kryterium BIC** (które najbardziej penalizuje złożoność), najlepszym modelem jest: **`r najlepszy`**
+
+**Uzasadnienie:**
+
+- **BIC** = `r round(porownanie_modeli$BIC[idx_bic], 2)` (najniższe)
+- **Cp Mallowsa** = `r round(porownanie_modeli$Cp[idx_bic], 2)` (wartość bliska p = `r porownanie_modeli$p[idx_bic]` jest dobra)
+- **Skorygowany R²** = `r round(porownanie_modeli$R2_adj[idx_bic], 4)`
+
+Model ten oferuje optymalny balans między jakością dopasowania a prostotą, minimalizując ryzyko przeuczenia.
+
+**Modyfikowany współczynnik determinacji:**
+
+Używamy skorygowanego R² zamiast zwykłego R², ponieważ:
+$$R^2_{adj} = 1 - \frac{SSE/(n-p)}{SST/(n-1)} = 1 - (1-R^2)\frac{n-1}{n-p}$$
+
+Uwzględnia on liczbę parametrów i penalizuje dodawanie nieistotnych zmiennych.
+
+\newpage
+
+# Podsumowanie
+
+W niniejszym raporcie przeprowadzono kompleksową analizę danych 224 studentów informatyki:
+
+**Zadanie 4:** Porównano dwa modele zagnieżdżone używając testu F. Model z dodatkowymi zmiennymi SATM i SATV `r ifelse(p_value < 0.05, "istotnie poprawia", "nie poprawia istotnie")` dopasowanie (p = `r round(p_value, 4)`).
+
+**Zadanie 5:** Przeanalizowano różnice między sumami kwadratów typu I i II. Potwierdzono, że suma typu I dla zmiennej reprezentuje przyrost wyjaśnionej wariancji po jej dodaniu.
+
+**Zadanie 6:** Zademonstrowano problem doskonałej współliniowości przy utworzeniu SAT = SATM + SATV.
+
+**Zadanie 7:** Przeprowadzono pełną diagnostykę modelu:
+- Zidentyfikowano `r length(odstajace_zewn)` obserwacji odstających
+- Wykryto `r length(wplywowe_cook)` obserwacji wpływowych (odległość Cooka)
+- Nie stwierdzono poważnych problemów współliniowości (wszystkie VIF < 10)
+- Wybrano optymalny model według kryterium BIC: `r najlepszy`
+
+Analiza wykazała, że zarówno wyniki ze szkoły średniej jak i testy SAT mają istotny wpływ na GPA w college'u.

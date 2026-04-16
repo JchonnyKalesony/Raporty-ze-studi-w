@@ -1,0 +1,719 @@
+---
+title: "Raport 3 ze statystyki"
+author: "Maximilian Rudnik"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output: 
+  pdf_document:
+    toc: TRUE
+    toc_depth: 3
+    number_sections: TRUE
+header-includes:
+   - \usepackage{polski}
+   - \usepackage{amsmath}
+   - \usepackage{amssymb}
+   - \usepackage{booktabs}
+   - \usepackage{caption}
+   - \usepackage{float}
+   - \usepackage{graphicx}
+   - \captionsetup[figure]{labelfont=bf}
+   - \captionsetup[table]{labelfont=bf}
+   - \usepackage{booktabs}
+---
+
+\pagenumbering{arabic}
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.pos = "H",
+  out.width = "90%"
+)
+
+library(ggplot2)
+library(dplyr)
+library(kableExtra)
+library(gridExtra)
+library(tidyr)
+
+set.seed(123)  # dla reprodukowalności
+
+```
+
+# Wprowadzenie 
+
+Zadania z listy 3 na statystyke obejmujące między innymi metody przedziałów ufności 
+
+# Zadania
+
+## Zadanie 1
+
+### Cel: Podanie przedziału ufności dla średniej w modelu normalnym o znanej wariancji.
+
+Dla modelu $X_1, \dots, X_n \sim N(\mu, \sigma^2)$ z znaną wariancją $\sigma^2$, przedział ufności dla średniej $\mu$ na poziomie ufności $1-\alpha$ wyraża się wzorem:
+
+\[
+\bar{X} \pm z_{1-\frac{\alpha}{2}} \cdot \frac{\sigma}{\sqrt{n}}
+\]
+
+gdzie:
+
+- $\bar{X} = \frac{1}{n} \sum_{i=1}^n X_i$ - średnia z próby,
+
+- $z_{1-\alpha/2}$ - kwantyl rzędu $1-\alpha/2$ rozkładu normalnego standardowego,
+
+- $\sigma$ - znane odchylenie standardowe,
+
+- $n$ - liczność próby.
+
+### Uzasadnienie:
+
+Jeśli $X_1, \dots, X_n \sim N(\mu, \sigma^2)$ i $\sigma$ jest znane, to:
+
+\begin{equation}
+\frac{\bar{X} - \mu}{\sigma/\sqrt{n}} \sim N(0,1)
+\end{equation}
+
+Stąd:
+
+\begin{equation}
+P\left( -z_{1-\frac{\alpha}{2}} \leq \frac{\bar{X} - \mu}{\sigma/\sqrt{n}} \leq z_{1-\frac{\alpha}{2}} \right) = 1 - \alpha
+\end{equation}
+
+Przekształcając nierówność otrzymujemy podany przedział ufności.
+
+## Zadanie 2
+
+### Cel: Symulacja przedziałów ufności dla różnych rozkładów.
+
+```{r}
+
+n <- 50
+n_sim <- 10000
+alpha <- 0.05
+z <- qnorm(1 - alpha/2)
+
+params <- expand.grid(
+  dist = c("Normal", "Logistic", "Cauchy"),
+  sigma = c(1, 2, 3),
+  stringsAsFactors = FALSE
+)
+
+simulate_coverage_with_bounds_corrected <- function(rfunc, mean_true, sd_true) {
+  coverage <- numeric(n_sim)
+  lengths <- numeric(n_sim)
+  lower_bounds <- numeric(n_sim)
+  upper_bounds <- numeric(n_sim)
+  
+  for (i in 1:n_sim) {
+    sample <- rfunc(n, mean_true, sd_true)
+    x_bar <- mean(sample)
+    lower <- x_bar - z * sd_true / sqrt(n)
+    upper <- x_bar + z * sd_true / sqrt(n)
+    coverage[i] <- (mean_true >= lower) & (mean_true <= upper)
+    lengths[i] <- upper - lower  # PRAWIDŁOWE OBLICZENIE DŁUGOŚCI!
+    lower_bounds[i] <- lower
+    upper_bounds[i] <- upper
+  }
+  
+  # Średnie wartości
+  return(list(
+    coverage = mean(coverage), 
+    avg_length = mean(lengths),
+    avg_lower = mean(lower_bounds),
+    avg_upper = mean(upper_bounds),
+    sd_length = sd(lengths)  # dodatkowo: odchylenie standardowe długości
+  ))
+}
+
+rnorm_custom <- function(n, mean, sd) rnorm(n, mean, sd)
+rlogis_custom <- function(n, mean, sd) rlogis(n, location = mean, scale = sd)
+rcauchy_custom <- function(n, mean, sd) rcauchy(n, location = mean, scale = sd)
+
+results_z2_corrected <- list()
+
+for (j in 1:nrow(params)) {
+  sigma <- params$sigma[j]
+  if (params$dist[j] == "Normal") {
+    res <- simulate_coverage_with_bounds_corrected(rnorm_custom, 0, sigma)
+  } else if (params$dist[j] == "Logistic") {
+    res <- simulate_coverage_with_bounds_corrected(rlogis_custom, 0, sigma)
+  } else {
+    res <- simulate_coverage_with_bounds_corrected(rcauchy_custom, 0, sigma)
+  }
+  results_z2_corrected[[j]] <- data.frame(
+    Rozklad = params$dist[j],
+    Sigma = sigma,
+    Pokrycie = res$coverage,
+    Dolna_granica = res$avg_lower,
+    Gorna_granica = res$avg_upper,
+    Dlugosc_srednia = res$avg_length,
+    Dlugosc_teoretyczna = 2 * z * sigma / sqrt(n)  # dla porównania
+  )
+}
+
+results_z2_corrected <- bind_rows(results_z2_corrected)
+
+# Formatujemy tabelę
+tabela_z2 <- results_z2_corrected %>%
+  select(Rozklad, Sigma, Pokrycie, Dolna_granica, Gorna_granica, Dlugosc_srednia) %>%
+  mutate(
+    Dolna_granica = round(Dolna_granica, 4),
+    Gorna_granica = round(Gorna_granica, 4),
+    Dlugosc_srednia = round(Dlugosc_srednia, 4),
+    Pokrycie = round(Pokrycie, 4)
+  )
+
+kable(tabela_z2, 
+      format = "latex", 
+      booktabs = TRUE, 
+      align = "c",
+      caption = "Poprawione wyniki symulacji dla przedziałów ufności (znana wariancja)",
+      col.names = c("Rozkład", "$\\sigma$", "Pokrycie", "Dolna granica", "Górna granica", "Długość"),
+      digits = 4) %>%
+  kable_styling(latex_options = c("hold_position", "striped"), 
+                font_size = 9,
+                full_width = FALSE) %>%
+  column_spec(1, width = "1.2cm") %>%
+  column_spec(2, width = "0.8cm") %>%
+  column_spec(3, width = "1cm") %>%
+  column_spec(4:6, width = "1.5cm")
+
+```
+
+Dla rozkładu normalnego uzyskane pokrycie wynosi około `r round(results_z2_corrected$Pokrycie[1], 4)` dla $\sigma=1$, co jest bliskie nominalnemu poziomowi ufności $0.95$. Dla rozkładu logistycznego pokrycie jest nieco niższe (`r round(results_z2_corrected$Pokrycie[2], 4)` dla $\sigma=1$), co wynika z cięższych ogonów tego rozkładu. Natomiast dla rozkładu Cauchy'ego pokrycie jest znacząco niższe (`r round(results_z2_corrected$Pokrycie[3], 4)` dla $\sigma=1$), ponieważ rozkład Cauchy'ego nie ma skończonej wariancji, a założenie o znanej wariancji $\sigma^2$ jest naruszone. Długości w tym przypadku dla takich samych parametrów rozkładu będą takie same, bo wariancja jest znana.
+
+Długość przedziału ufności rośnie liniowo z $\sigma$:
+
+Dla rozkładu normalnego: długość $\approx 2 \cdot z_{0.975} \cdot \frac{\sigma}{\sqrt{n}} = 2 \cdot 1.96 \cdot \frac{\sigma}{7.07} \approx 0.554\sigma$
+
+## Zadanie 3
+
+### Cel: Podanie przedziału ufności dla średniej w modelu normalnym o nieznanej wariancji.
+
+Dla modelu $X_1, \dots, X_n \sim N(\mu, \sigma^2)$ z nieznaną wariancją $\sigma^2$, przedział ufności dla średniej $\mu$ na poziomie ufności $1-\alpha$ wyraża się wzorem:
+
+\begin{equation}
+\bar{X} \pm t_{1-\frac{\alpha}{2}, n-1} \cdot \frac{S}{\sqrt{n}}
+\end{equation}
+
+gdzie:
+
+$\bar{X}$ - średnia z próby,
+
+$S = \sqrt{\frac{1}{n-1} \sum_{i=1}^n (X_i - \bar{X})^2}$ - odchylenie standardowe z próby,
+
+$t_{1-\alpha/2, n-1}$ - kwantyl rzędu $1-\alpha/2$ rozkładu t-Studenta z $n-1$ stopniami swobody,
+
+$n$ - liczność próby.
+
+### Uzasadnienie:
+
+Gdy wariancja nieznana:
+
+\begin{equation}
+\frac{\bar{X} - \mu}{S/\sqrt{n}} \sim t_{n-1}
+\end{equation}
+
+Stąd:
+
+\begin{equation}
+P\left( -t_{1-\frac{\alpha}{2}, n-1} \leq \frac{\bar{X} - \mu}{S/\sqrt{n}} \leq t_{1-\frac{\alpha}{2}, n-1} \right) = 1 - \alpha
+\end{equation}
+
+Przekształcając otrzymujemy przedział ufności.
+
+## Zadanie 4
+
+### Cel: Symulacja przedziałów ufności z nieznaną wariancją.
+
+```{r}
+
+simulate_coverage_t_with_bounds <- function(rfunc, mean_true, sd_true) {
+  coverage <- numeric(n_sim)
+  lengths <- numeric(n_sim)
+  lower_bounds <- numeric(n_sim)
+  upper_bounds <- numeric(n_sim)
+  t_val <- qt(1 - alpha/2, df = n-1)
+  
+  for (i in 1:n_sim) {
+    sample <- rfunc(n, mean_true, sd_true)
+    x_bar <- mean(sample)
+    s <- sd(sample)
+    lower <- x_bar - t_val * s / sqrt(n)
+    upper <- x_bar + t_val * s / sqrt(n)
+    coverage[i] <- (mean_true >= lower) & (mean_true <= upper)
+    lengths[i] <- upper - lower
+    lower_bounds[i] <- lower
+    upper_bounds[i] <- upper
+  }
+  
+  return(list(
+    coverage = mean(coverage), 
+    avg_length = mean(lengths),
+    avg_lower = mean(lower_bounds),
+    avg_upper = mean(upper_bounds)
+  ))
+}
+
+results_z4_full <- list()
+
+for (j in 1:nrow(params)) {
+  sigma <- params$sigma[j]
+  if (params$dist[j] == "Normal") {
+    res <- simulate_coverage_t_with_bounds(rnorm_custom, 0, sigma)
+  } else if (params$dist[j] == "Logistic") {
+    res <- simulate_coverage_t_with_bounds(rlogis_custom, 0, sigma)
+  } else {
+    res <- simulate_coverage_t_with_bounds(rcauchy_custom, 0, sigma)
+  }
+  results_z4_full[[j]] <- data.frame(
+    Rozklad = params$dist[j],
+    Sigma = sigma,
+    Pokrycie = res$coverage,
+    Dolna_granica = res$avg_lower,
+    Gorna_granica = res$avg_upper,
+    Dlugosc = res$avg_length
+  )
+}
+
+results_z4_full <- bind_rows(results_z4_full)
+
+kable(results_z4_full, 
+      format = "latex", 
+      booktabs = TRUE, 
+      align = "c",
+      caption = "Wyniki symulacji dla przedziałów ufności (nieznana wariancja) z granicami",
+      col.names = c("Rozkład", "$\\sigma$", "Pokrycie", "Dolna granica", "Górna granica", "Długość"),
+      digits = 4) %>%
+  kable_styling(latex_options = "hold_position", font_size = 8) %>%
+  column_spec(3:6, width = "1.5cm")
+
+```
+
+### Porównanie z Zadaniem 2:
+
+Normal, $\sigma=1$: W Zadaniu 2 przedział = [`r round(results_z2_corrected$Dolna_granica[1], 4)`, `r round(results_z2_corrected$Gorna_granica[1], 4)`], długość = `r round(results_z2_corrected$Dlugosc_srednia[1], 4)`. W Zadaniu 4 przedział = [`r round(results_z4_full$Dolna_granica[1], 4)`, `r round(results_z4_full$Gorna_granica[1], 4)`], długość = `r round(results_z4_full$Dlugosc[1], 4)`. Przedział jest szerszy, ponieważ używamy rozkładu t-Studenta zamiast normalnego. Tyczy się to każdego z podpunktów.
+
+## Zadanie 5
+
+### Cel: Podanie przedziału ufności dla wariancji w modelu normalnym o znanej średniej.
+
+Dla modelu $X_1, \dots, X_n \sim N(\mu, \sigma^2)$ z **znaną średnią** $\mu$, przedział ufności dla wariancji $\sigma^2$ na poziomie ufności $1-\alpha$ wyraża się wzorem:
+
+\begin{equation}
+\left( \frac{\sum_{i=1}^n (X_i - \mu)^2}{\chi^2_{1-\frac{\alpha}{2}, n}}, 
+        \frac{\sum_{i=1}^n (X_i - \mu)^2}{\chi^2_{\frac{\alpha}{2}, n}} \right)
+\end{equation}
+
+gdzie:
+- $\chi^2_{p, n}$ - kwantyl rzędu $p$ rozkładu chi-kwadrat z $n$ stopniami swobody.
+
+### Uzasadnienie:
+
+Jeśli $X_i \sim N(\mu, \sigma^2)$, to statystyka:
+
+\begin{equation}
+\frac{\sum_{i=1}^n (X_i - \mu)^2}{\sigma^2} \sim \chi^2_n
+\end{equation}
+
+Stąd:
+
+\begin{equation}
+P\left( \chi^2_{\frac{\alpha}{2}, n} \leq \frac{\sum_{i=1}^n (X_i - \mu)^2}{\sigma^2} \leq \chi^2_{1-\frac{\alpha}{2}, n} \right) = 1 - \alpha
+\end{equation}
+
+Przekształcając względem $\sigma^2$ otrzymujemy podany przedział ufności.
+
+## Zadanie 6
+
+### Cel: Symulacja przedziałów ufności dla wariancji przy znanej średniej.
+
+```{r}
+simulate_var_known_mean_with_bounds <- function(rfunc, mean_true, sd_true) {
+  coverage <- numeric(n_sim)
+  lengths <- numeric(n_sim)
+  lower_bounds <- numeric(n_sim)
+  upper_bounds <- numeric(n_sim)
+  chi_low <- qchisq(alpha/2, df = n)
+  chi_up <- qchisq(1 - alpha/2, df = n)
+  var_true <- sd_true^2
+  
+  for (i in 1:n_sim) {
+    sample <- rfunc(n, mean_true, sd_true)
+    ssq <- sum((sample - mean_true)^2)
+    lower <- ssq / chi_up
+    upper <- ssq / chi_low
+    coverage[i] <- (var_true >= lower) & (var_true <= upper)
+    lengths[i] <- upper - lower
+    lower_bounds[i] <- lower
+    upper_bounds[i] <- upper
+  }
+  
+  return(list(
+    coverage = mean(coverage), 
+    avg_length = mean(lengths),
+    avg_lower = mean(lower_bounds),
+    avg_upper = mean(upper_bounds)
+  ))
+}
+
+results_z6_full <- list()
+
+for (j in 1:nrow(params)) {
+  sigma <- params$sigma[j]
+  if (params$dist[j] == "Normal") {
+    res <- simulate_var_known_mean_with_bounds(rnorm_custom, 0, sigma)
+  } else if (params$dist[j] == "Logistic") {
+    res <- simulate_var_known_mean_with_bounds(rlogis_custom, 0, sigma)
+  } else {
+    res <- simulate_var_known_mean_with_bounds(rcauchy_custom, 0, sigma)
+  }
+  results_z6_full[[j]] <- data.frame(
+    Rozklad = params$dist[j],
+    Sigma = sigma,
+    Pokrycie = res$coverage,
+    Dolna_granica = res$avg_lower,
+    Gorna_granica = res$avg_upper,
+    Dlugosc = res$avg_length
+  )
+}
+
+results_z6_full <- bind_rows(results_z6_full)
+
+kable(results_z6_full, 
+      format = "latex", 
+      booktabs = TRUE, 
+      align = "c",
+      caption = "Wyniki symulacji dla przedziałów ufności wariancji (znana średnia)",
+      col.names = c("Rozkład", "$\\sigma$", "Pokrycie", "Dolna granica", "Górna granica", "Długość"),
+      digits = 4) %>%
+  kable_styling(latex_options = "hold_position", font_size = 8) %>%
+  column_spec(3:6, width = "1.5cm")
+
+```
+
+Dla rozkładu normalnego pokrycie wynosi `r round(results_z6_full$Pokrycie[1], 4)` dla $\sigma=1$, co jest bliskie nominalnemu $0.95$. Dla rozkładu logistycznego pokrycie wynosi `r round(results_z6_full$Pokrycie[2], 4)` dla $\sigma=1$, a dla Cauchy'ego tylko `r round(results_z6_full$Pokrycie[3], 4)`. Te odchylenia wynikają z faktu, że statystyka $\sum (X_i - \mu)^2/\sigma^2$ ma rozkład chi-kwadrat tylko wtedy, gdy obserwacje mają rozkład normalny.
+
+## Zadanie 7
+
+### Cel: Podanie przedziału ufności dla wariancji w modelu normalnym o nieznanej średniej.
+
+Dla modelu $X_1, \dots, X_n \sim N(\mu, \sigma^2)$ z nieznaną średnią $\mu$, przedział ufności dla wariancji $\sigma^2$ na poziomie ufności $1-\alpha$ wyraża się wzorem:
+
+\begin{equation}
+\left( \frac{(n-1)S^2}{\chi^2_{1-\frac{\alpha}{2}, n-1}},
+\frac{(n-1)S^2}{\chi^2_{\frac{\alpha}{2}, n-1}} \right)
+\end{equation}
+
+gdzie:
+
+$S^2 = \frac{1}{n-1} \sum_{i=1}^n (X_i - \bar{X})^2$ - wariancja z próby,
+
+$\chi^2_{p, n-1}$ - kwantyl rzędu $p$ rozkładu chi-kwadrat z $n-1$ stopniami swobody.
+
+### Uzasadnienie:
+Gdy średnia jest nieznana, statystyka:
+
+\begin{equation}
+\frac{(n-1)S^2}{\sigma^2} \sim \chi^2_{n-1}
+\end{equation}
+
+Stąd:
+
+\begin{equation}
+P\left( \chi^2_{\frac{\alpha}{2}, n-1} \leq \frac{(n-1)S^2}{\sigma^2} \leq \chi^2_{1-\frac{\alpha}{2}, n-1} \right) = 1 - \alpha
+\end{equation}
+
+Przekształcając względem $\sigma^2$ otrzymujemy przedział ufności.
+
+## Zadanie 8
+
+### Cel: Symulacja przedziałów ufności dla wariancji przy nieznanej średniej.
+
+```{r}
+simulate_var_unknown_mean_with_bounds <- function(rfunc, mean_true, sd_true) {
+  coverage <- numeric(n_sim)
+  lengths <- numeric(n_sim)
+  lower_bounds <- numeric(n_sim)
+  upper_bounds <- numeric(n_sim)
+  chi_low <- qchisq(alpha/2, df = n-1)
+  chi_up <- qchisq(1 - alpha/2, df = n-1)
+  var_true <- sd_true^2
+  
+  for (i in 1:n_sim) {
+    sample <- rfunc(n, mean_true, sd_true)
+    s2 <- var(sample)
+    lower <- (n-1) * s2 / chi_up
+    upper <- (n-1) * s2 / chi_low
+    coverage[i] <- (var_true >= lower) & (var_true <= upper)
+    lengths[i] <- upper - lower
+    lower_bounds[i] <- lower
+    upper_bounds[i] <- upper
+  }
+  
+  return(list(
+    coverage = mean(coverage), 
+    avg_length = mean(lengths),
+    avg_lower = mean(lower_bounds),
+    avg_upper = mean(upper_bounds)
+  ))
+}
+
+results_z8_full <- list()
+
+for (j in 1:nrow(params)) {
+  sigma <- params$sigma[j]
+  if (params$dist[j] == "Normal") {
+    res <- simulate_var_unknown_mean_with_bounds(rnorm_custom, 0, sigma)
+  } else if (params$dist[j] == "Logistic") {
+    res <- simulate_var_unknown_mean_with_bounds(rlogis_custom, 0, sigma)
+  } else {
+    res <- simulate_var_unknown_mean_with_bounds(rcauchy_custom, 0, sigma)
+  }
+  results_z8_full[[j]] <- data.frame(
+    Rozklad = params$dist[j],
+    Sigma = sigma,
+    Pokrycie = res$coverage,
+    Dolna_granica = res$avg_lower,
+    Gorna_granica = res$avg_upper,
+    Dlugosc = res$avg_length
+  )
+}
+
+results_z8_full <- bind_rows(results_z8_full)
+
+kable(results_z8_full, 
+      format = "latex", 
+      booktabs = TRUE, 
+      align = "c",
+      caption = "Wyniki symulacji dla przedziałów ufności wariancji (nieznana średnia)",
+      col.names = c("Rozkład", "$\\sigma$", "Pokrycie", "Dolna granica", "Górna granica", "Długość"),
+      digits = 4) %>%
+  kable_styling(latex_options = "hold_position", font_size = 8) %>%
+  column_spec(3:6, width = "1.5cm")
+  
+```
+
+Porównanie z Zadaniem 6:
+Dla rozkładu normalnego, $\sigma=1$:
+
+Zadanie 6 (znana średnia): [`r round(results_z6_full$Dolna_granica[1], 4)`, `r round(results_z6_full$Gorna_granica[1], 4)`], długość = `r round(results_z6_full$Dlugosc[1], 4)`
+
+Zadanie 8 (nieznana średnia): [`r round(results_z8_full$Dolna_granica[1], 4)`, `r round(results_z8_full$Gorna_granica[1], 4)`], długość = `r round(results_z8_full$Dlugosc[1], 4)`
+
+Przedziały w Zadaniu 8 są szersze, ponieważ mamy mniej stopni swobody ($n-1$ zamiast $n$).
+
+## Zadanie 9
+
+### Cel: Podanie asymptotycznego przedziału ufności dla proporcji.
+
+Dla próby $X_1, \dots, X_n \sim \text{Bernoulli}(p)$, asymptotyczny przedział ufności dla proporcji $p$ na poziomie ufności $1-\alpha$ wyraża się wzorem:
+
+\begin{equation}
+\hat{p} \pm z_{1-\frac{\alpha}{2}} \sqrt{\frac{\hat{p}(1-\hat{p})}{n}}
+\end{equation}
+
+gdzie:
+
+$\hat{p} = \frac{1}{n} \sum_{i=1}^n X_i$ - proporcja z próby,
+
+$z_{1-\alpha/2}$ - kwantyl rzędu $1-\alpha/2$ rozkładu normalnego standardowego,
+
+$n$ - liczność próby.
+
+### Uzasadnienie:
+Dla dużych $n$, na mocy Centralnego Twierdzenia Granicznego:
+
+\begin{equation}
+\frac{\hat{p} - p}{\sqrt{p(1-p)/n}} \stackrel{d}{\approx} N(0,1)
+\end{equation}
+
+Zastępując $p$ w mianowniku przez estymator $\hat{p}$ (asymptotycznie równoważne), otrzymujemy przedział ufności.
+
+## Zadanie 10
+
+### Cel: Symulacja przedziałów ufności dla proporcji dodatnich obserwacji.
+
+```{r}
+simulate_prop_with_bounds <- function(rfunc, mean_true, sd_true) {
+  coverage <- numeric(n_sim)
+  lengths <- numeric(n_sim)
+  lower_bounds <- numeric(n_sim)
+  upper_bounds <- numeric(n_sim)
+  p_true <- 0.5  # dla rozkładów symetrycznych wokół 0
+  
+  for (i in 1:n_sim) {
+    sample <- rfunc(n, mean_true, sd_true)
+    p_hat <- mean(sample > 0)
+    se <- sqrt(p_hat*(1-p_hat)/n)
+    lower <- p_hat - z * se
+    upper <- p_hat + z * se
+    coverage[i] <- (p_true >= lower) & (p_true <= upper)
+    lengths[i] <- upper - lower
+    lower_bounds[i] <- lower
+    upper_bounds[i] <- upper
+  }
+  
+  return(list(
+    coverage = mean(coverage), 
+    avg_length = mean(lengths),
+    avg_lower = mean(lower_bounds),
+    avg_upper = mean(upper_bounds)
+  ))
+}
+
+results_z10_full <- list()
+
+for (j in 1:nrow(params)) {
+  sigma <- params$sigma[j]
+  if (params$dist[j] == "Normal") {
+    res <- simulate_prop_with_bounds(rnorm_custom, 0, sigma)
+  } else if (params$dist[j] == "Logistic") {
+    res <- simulate_prop_with_bounds(rlogis_custom, 0, sigma)
+  } else {
+    res <- simulate_prop_with_bounds(rcauchy_custom, 0, sigma)
+  }
+  results_z10_full[[j]] <- data.frame(
+    Rozklad = params$dist[j],
+    Sigma = sigma,
+    Pokrycie = res$coverage,
+    Dolna_granica = res$avg_lower,
+    Gorna_granica = res$avg_upper,
+    Dlugosc = res$avg_length
+  )
+}
+
+results_z10_full <- bind_rows(results_z10_full)
+
+kable(results_z10_full, 
+      format = "latex", 
+      booktabs = TRUE, 
+      align = "c",
+      caption = "Wyniki symulacji dla asymptotycznych przedziałów ufności proporcji",
+      col.names = c("Rozkład", "$\\sigma$", "Pokrycie", "Dolna granica", "Górna granica", "Długość"),
+      digits = 4) %>%
+  kable_styling(latex_options = "hold_position", font_size = 8) %>%
+  column_spec(3:6, width = "1.5cm")
+
+```
+
+Dla wszystkich rozkładów symetrycznych wokół 0, prawdziwa proporcja dodatnich obserwacji wynosi $p = 0.5$. Dla rozkładu normalnego uzyskane pokrycie wynosi `r round(results_z10_full$Pokrycie[1], 4)` dla $\sigma=1$, co jest bliskie nominalnemu $0.95$. Dla rozkładu logistycznego (`r round(results_z10_full$Pokrycie[2], 4)`) i Cauchy'ego (`r round(results_z10_full$Pokrycie[3], 4)`) pokrycie jest również dobre, ponieważ asymptotyczne przedziały ufności dla proporcji są odporne na kształt rozkładu (dzięki CLT).
+
+## Zadanie 11
+
+### Cel: Porównanie wyników dla różnych liczności próby $n=20$ i $n=100$.
+
+```{r}
+
+run_simulation_for_n <- function(n_val) {
+  alpha_local <- 0.05
+  z_val <- qnorm(1 - alpha_local/2)
+  t_val <- qt(1 - alpha_local/2, df = n_val-1)
+  chi_n <- qchisq(c(alpha_local/2, 1-alpha_local/2), df = n_val)
+  chi_n1 <- qchisq(c(alpha_local/2, 1-alpha_local/2), df = n_val-1)
+  
+  results_all <- data.frame()
+  
+  for (j in 1:nrow(params)) {
+    sigma <- params$sigma[j]
+    dist <- params$dist[j]
+    
+    # Wybór generatora
+    if (dist == "Normal") rfunc <- rnorm_custom
+    else if (dist == "Logistic") rfunc <- rlogis_custom
+    else rfunc <- rcauchy_custom
+    
+    # Inicjalizacja wyników
+    cov_z2 <- cov_z4 <- cov_z6 <- cov_z8 <- cov_z10 <- 0
+    len_z2 <- len_z4 <- len_z6 <- len_z8 <- len_z10 <- 0
+    
+    for (i in 1:1000) {  # mniej symulacji dla szybkości
+      sample_data <- rfunc(n_val, 0, sigma)
+      x_bar <- mean(sample_data)
+      s <- sd(sample_data)
+      p_hat <- mean(sample_data > 0)
+      
+      # Zadanie 2
+      lower_z2 <- x_bar - z_val * sigma / sqrt(n_val)
+      upper_z2 <- x_bar + z_val * sigma / sqrt(n_val)
+      cov_z2 <- cov_z2 + (0 >= lower_z2 & 0 <= upper_z2)
+      len_z2 <- len_z2 + (upper_z2 - lower_z2)
+      
+      # Zadanie 4
+      lower_z4 <- x_bar - t_val * s / sqrt(n_val)
+      upper_z4 <- x_bar + t_val * s / sqrt(n_val)
+      cov_z4 <- cov_z4 + (0 >= lower_z4 & 0 <= upper_z4)
+      len_z4 <- len_z4 + (upper_z4 - lower_z4)
+      
+      # Zadanie 6
+      ssq <- sum(sample_data^2)
+      lower_z6 <- ssq / chi_n[2]
+      upper_z6 <- ssq / chi_n[1]
+      cov_z6 <- cov_z6 + (sigma^2 >= lower_z6 & sigma^2 <= upper_z6)
+      len_z6 <- len_z6 + (upper_z6 - lower_z6)
+      
+      # Zadanie 8
+      s2 <- var(sample_data)
+      lower_z8 <- (n_val-1) * s2 / chi_n1[2]
+      upper_z8 <- (n_val-1) * s2 / chi_n1[1]
+      cov_z8 <- cov_z8 + (sigma^2 >= lower_z8 & sigma^2 <= upper_z8)
+      len_z8 <- len_z8 + (upper_z8 - lower_z8)
+      
+      # Zadanie 10
+      se <- sqrt(p_hat*(1-p_hat)/n_val)
+      lower_z10 <- p_hat - z_val * se
+      upper_z10 <- p_hat + z_val * se
+      cov_z10 <- cov_z10 + (0.5 >= lower_z10 & 0.5 <= upper_z10)
+      len_z10 <- len_z10 + (upper_z10 - lower_z10)
+    }
+    
+    results_all <- rbind(results_all, data.frame(
+      n = n_val,
+      Rozklad = dist,
+      Sigma = sigma,
+      Z2_pokrycie = cov_z2 / 1000,
+      Z2_dlugosc = len_z2 / 1000,
+      Z4_pokrycie = cov_z4 / 1000,
+      Z4_dlugosc = len_z4 / 1000,
+      Z6_pokrycie = cov_z6 / 1000,
+      Z6_dlugosc = len_z6 / 1000,
+      Z8_pokrycie = cov_z8 / 1000,
+      Z8_dlugosc = len_z8 / 1000,
+      Z10_pokrycie = cov_z10 / 1000,
+      Z10_dlugosc = len_z10 / 1000
+    ))
+  }
+  return(results_all)
+}
+
+results_n20 <- run_simulation_for_n(20)
+results_n100 <- run_simulation_for_n(100)
+
+```
+
+Podsumowanie dla $n=20$ (Normal, $\sigma=1$):
+Zadanie 2: Pokrycie = `r round(results_n20$Z2_pokrycie[results_n20$Rozklad=="Normal" & results_n20$Sigma==1], 4)`, Długość = `r round(results_n20$Z2_dlugosc[results_n20$Rozklad=="Normal" & results_n20$Sigma==1], 4)`
+
+Zadanie 4: Pokrycie = `r round(results_n20$Z4_pokrycie[results_n20$Rozklad=="Normal" & results_n20$Sigma==1], 4)`, Długość = `r round(results_n20$Z4_dlugosc[results_n20$Rozklad=="Normal" & results_n20$Sigma==1], 4)`
+
+Zadanie 10: Pokrycie = `r round(results_n20$Z10_pokrycie[results_n20$Rozklad=="Normal" & results_n20$Sigma==1], 4)`
+
+Podsumowanie dla $n=100$ (Normal, $\sigma=1$):
+Zadanie 2: Pokrycie = `r round(results_n100$Z2_pokrycie[results_n100$Rozklad=="Normal" & results_n100$Sigma==1], 4)`, Długość = `r round(results_n100$Z2_dlugosc[results_n100$Rozklad=="Normal" & results_n100$Sigma==1], 4)`
+
+Zadanie 4: Pokrycie = `r round(results_n100$Z4_pokrycie[results_n100$Rozklad=="Normal" & results_n100$Sigma==1], 4)`, Długość = `r round(results_n100$Z4_dlugosc[results_n100$Rozklad=="Normal" & results_n100$Sigma==1], 4)`
+
+Zadanie 10: Pokrycie = `r round(results_n100$Z10_pokrycie[results_n100$Rozklad=="Normal" & results_n100$Sigma==1], 4)`
+
+Wnioski:
+Większe $n$ poprawia jakość estymacji: Dla $n=100$ pokrycie jest bliższe nominalnemu $0.95$ niż dla $n=20$.
+
+Długość przedziałów maleje z $n$: Przedziały są węższe dla większych prób.
+
+Asymptotyczne własności: Dla $n=100$ asymptotyczne przedziały ufności (zwłaszcza dla proporcji) działają lepiej.
+
+Rozkład Cauchy'ego: Nawet dla $n=100$ pokrycie pozostaje niskie, ponieważ rozkład nie ma skończonej wariancji.
+

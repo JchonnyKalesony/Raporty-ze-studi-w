@@ -1,0 +1,535 @@
+---
+title: "Lista 1"
+subtitle: "Analiza Dużych Zbiorów Danych"
+author: "Maximilian Rudnik"
+date: "`r Sys.Date()`"
+output: 
+  pdf_document:
+    toc: TRUE
+    toc_depth: 3
+    number_sections: TRUE
+    latex_engine: xelatex
+    keep_tex: false
+header-includes:
+   - \usepackage{polski}
+   - \usepackage{amsmath}
+   - \usepackage{amssymb}
+   - \usepackage{booktabs}
+   - \usepackage{caption}
+   - \usepackage{float}
+   - \floatplacement{figure}{htbp}
+   - \usepackage{graphicx}
+   - \captionsetup[figure]{labelfont=bf}
+   - \captionsetup[table]{labelfont=bf}
+   - \usepackage{needspace}
+   - \raggedbottom
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo    = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.width = 7,
+  fig.height = 5
+)
+```
+
+```{r biblioteki}
+library(MASS)
+library(ggplot2)
+library(tidyr)
+library(dplyr)
+library(patchwork)
+library(knitr)
+library(kableExtra)
+```
+
+\newpage
+
+# Opis zadania
+
+Celem listy jest zbadanie zachowania estymatorów MNK oraz procedur wielokrotnego testowania w modelu liniowym wysokowymiarowym. Generujemy macierz planu $X_{1000 \times 950}$, której elementy są niezależnymi zmiennymi losowymi z rozkładu $\mathcal{N}\!\left(0,\, \sigma = \tfrac{1}{\sqrt{1000}}\right)$. Wektor odpowiedzi pochodzi z modelu
+
+$$
+Y = X\beta + \varepsilon, \quad \varepsilon \sim \mathcal{N}(0, I),
+$$
+
+gdzie $\beta = (\underbrace{3, 3, 3, 3, 3}_{5}, \underbrace{0, \ldots, 0}_{945})^T$.
+
+Analizy przeprowadzamy dla sześciu modeli wykorzystujących odpowiednio pierwsze $p \in \{5, 10, 20, 100, 500, 950\}$ zmiennych.
+
+---
+
+# Dane i parametry
+```{r wczytaj-dane}
+# Wczytujemy wyniki symulacji (wygenerowane wcześniej)
+macierz_planu <- readRDS("macierz_planu.rds")
+beta_true <- readRDS("beta_true.rds")
+df_all <- readRDS("wyniki_symulacji.rds")
+parametry <- readRDS("parametry.rds")
+
+# Pobieramy parametry
+n <- parametry$n
+p <- parametry$p
+sigma_x <- parametry$sigma_x
+model_sizes <- parametry$model_sizes
+model_names <- parametry$model_names
+
+# Dla zadania 1 - generujemy Y dla jednego eksperymentu
+set.seed(42)
+epsilon <- rnorm(n, mean = 0, sd = 1)
+Y <- macierz_planu %*% beta_true + epsilon
+
+```
+
+Macierz planu $X$ ma wymiary $n = 1000$ wierszy i $p = 950$ kolumn. Pierwsze 5 współczynników $\beta$ jest niezerowych i równych 3, pozostałe są równe 0.
+
+---
+
+# Zadanie 1 – Analiza jednego eksperymentu
+
+## Funkcja analizy modelu
+
+```{r funkcja-analizy, echo=TRUE}
+analiza_modelu <- function(X, Y, k, n, alpha = 0.05) {
+  X_sub <- X[, 1:k, drop = FALSE]
+
+  # Estymacja MNK
+  XtX_inv  <- solve(t(X_sub) %*% X_sub)
+  beta_hat <- XtX_inv %*% t(X_sub) %*% Y
+
+  # Błędy standardowe
+  Y_hat    <- X_sub %*% beta_hat
+  residuals <- Y - Y_hat
+  sigma2_hat <- sum(residuals^2) / (n - k)
+  cov_beta   <- sigma2_hat * XtX_inv
+  se_beta    <- sqrt(diag(cov_beta))
+
+  # Testy t i p-wartości
+  t_stat  <- beta_hat / se_beta
+  p_values <- 2 * (1 - pt(abs(t_stat), df = n - k))
+
+  # Przedział ufności dla beta_1
+  t_val    <- qt(1 - alpha / 2, df = n - k)
+  ci_lower <- beta_hat[1] - t_val * se_beta[1]
+  ci_upper <- beta_hat[1] + t_val * se_beta[1]
+  ci_width <- ci_upper - ci_lower
+
+  # Które beta są naprawdę niezerowe?
+  true_nonzero <- c(rep(TRUE, min(5, k)), rep(FALSE, max(k - 5, 0)))
+
+  # Bez korekty
+  reject_raw <- p_values < alpha
+  true_raw   <- sum(reject_raw & true_nonzero)
+  false_raw  <- sum(reject_raw & !true_nonzero)
+
+  # Bonferroni
+  alpha_bonf  <- alpha / k
+  reject_bonf <- p_values < alpha_bonf
+  true_bonf   <- sum(reject_bonf & true_nonzero)
+  false_bonf  <- sum(reject_bonf & !true_nonzero)
+
+  # Benjamini–Hochberg
+  m        <- k
+  p_sorted <- sort(p_values)
+  progi    <- (1:m) / m * alpha
+  i0       <- suppressWarnings(max(which(p_sorted <= progi)))
+  if (is.infinite(i0) || i0 < 1) i0 <- 0
+  reject_bh <- if (i0 > 0) p_values <= p_sorted[i0] else rep(FALSE, m)
+  true_bh   <- sum(reject_bh & true_nonzero)
+  false_bh  <- sum(reject_bh & !true_nonzero)
+
+  list(
+    k              = k,
+    beta_hat       = beta_hat,
+    se_beta1       = se_beta[1],
+    ci_width_beta1 = ci_width,
+    true_raw       = true_raw,
+    false_raw      = false_raw,
+    true_bonf      = true_bonf,
+    false_bonf     = false_bonf,
+    true_bh        = true_bh,
+    false_bh       = false_bh,
+    p_values       = p_values
+  )
+}
+```
+
+## Wyniki dla poszczególnych modeli
+
+```{r wyniki-zad1}
+wyniki <- list()
+for (i in seq_along(model_sizes)) {
+  wyniki[[model_names[i]]] <- analiza_modelu(macierz_planu, Y, model_sizes[i], n)
+}
+
+df <- data.frame(
+  model     = model_names,
+  k         = model_sizes,
+  se_beta1  = sapply(wyniki, function(x) x$se_beta1),
+  ci_width  = sapply(wyniki, function(x) x$ci_width_beta1),
+  true_raw  = sapply(wyniki, function(x) x$true_raw),
+  false_raw = sapply(wyniki, function(x) x$false_raw),
+  true_bonf  = sapply(wyniki, function(x) x$true_bonf),
+  false_bonf = sapply(wyniki, function(x) x$false_bonf),
+  true_bh   = sapply(wyniki, function(x) x$true_bh),
+  false_bh  = sapply(wyniki, function(x) x$false_bh)
+)
+```
+
+### Odchylenie standardowe i przedział ufności dla $\hat{\beta}_1$
+
+```{r wykres-se-ci, fig.cap="Odchylenie standardowe estymatora $\\hat{\\beta}_1$ (lewy panel) oraz szerokość 95\\% przedziału ufności dla $\\beta_1$ (prawy panel) w zależności od rozmiaru modelu."}
+p1 <- ggplot(df, aes(x = factor(k, labels = model_names), y = se_beta1, group = 1)) +
+  geom_line(color = "steelblue", linewidth = 1.2) +
+  geom_point(color = "steelblue", size = 3) +
+  labs(x = "Model", y = expression(SE(hat(beta)[1])),
+       title = expression("Odchylenie standardowe " * hat(beta)[1])) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), plot.title = element_text(hjust = 0.5))
+
+p2 <- ggplot(df, aes(x = factor(k, labels = model_names), y = ci_width, group = 1)) +
+  geom_line(color = "tomato", linewidth = 1.2) +
+  geom_point(color = "tomato", size = 3) +
+  labs(x = "Model", y = "Szerokość CI",
+       title = expression("Szerokość 95% CI dla " * beta[1])) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), plot.title = element_text(hjust = 0.5))
+
+p1 + p2
+```
+
+Wraz ze wzrostem liczby zmiennych w modelu rośnie zarówno odchylenie standardowe estymatora $\hat{\beta}_1$, jak i szerokość przedziału ufności. Wynika to z faktu, że estymowanie większej liczby parametrów przy tej samej liczbie obserwacji zwiększa wariancję estymatorów MNK.
+
+### Tabela odkryć dla jednego eksperymentu
+
+```{r tabela-odkryc}
+tab <- df %>%
+  select(model, true_raw, false_raw, true_bonf, false_bonf, true_bh, false_bh) %>%
+  rename(
+    Model             = model,
+    `Prawd. (brak kor.)` = true_raw,
+    `Fałsz. (brak kor.)` = false_raw,
+    `Prawd. (Bonf.)`      = true_bonf,
+    `Fałsz. (Bonf.)`      = false_bonf,
+    `Prawd. (BH)`         = true_bh,
+    `Fałsz. (BH)`         = false_bh
+  )
+
+kable(tab, booktabs = TRUE, caption = "Liczba prawdziwych i fałszywych odkryć dla poszczególnych modeli i metod korekty.") %>%
+  kable_styling(latex_options = c("hold_position", "striped"), font_size = 9) %>%
+  add_header_above(c(" " = 1, "Bez korekty" = 3, "Bonferroni" = 2, "BH" = 2))
+```
+
+### Porównanie metod korekty – prawdziwe odkrycia
+
+```{r wykres-prawdziwe, fig.cap="Liczba prawdziwych odkryć w zależności od rozmiaru modelu dla trzech procedur testowania.", fig.height=4}
+df_true <- df %>%
+  select(k, model, true_raw, true_bonf, true_bh) %>%
+  pivot_longer(cols = c(true_raw, true_bonf, true_bh),
+               names_to = "metoda", values_to = "liczba") %>%
+  mutate(
+    metoda = recode(metoda,
+                    true_raw  = "Bez korekty",
+                    true_bonf = "Bonferroni",
+                    true_bh   = "BH"),
+    model_label = factor(k, labels = model_names)
+  )
+
+ggplot(df_true, aes(x = model_label, y = liczba, color = metoda, group = metoda)) +
+  geom_line(linewidth = 1.1) +
+  geom_point(size = 3) +
+  labs(x = "Model", y = "Liczba prawdziwych odkryć",
+       title = "Prawdziwe odkrycia według metody korekty",
+       color = "Metoda") +
+  scale_color_manual(values = c("Bez korekty" = "forestgreen",
+                                 "Bonferroni"  = "steelblue",
+                                 "BH"          = "darkorange")) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        legend.position = "bottom", plot.title = element_text(hjust = 0.5))
+```
+
+### Porównanie metod korekty – fałszywe odkrycia
+
+```{r wykres-falszywe, fig.cap="Liczba fałszywych odkryć w zależności od rozmiaru modelu dla trzech procedur testowania.", fig.height=4}
+df_false <- df %>%
+  select(k, model, false_raw, false_bonf, false_bh) %>%
+  pivot_longer(cols = c(false_raw, false_bonf, false_bh),
+               names_to = "metoda", values_to = "liczba") %>%
+  mutate(
+    metoda = recode(metoda,
+                    false_raw  = "Bez korekty",
+                    false_bonf = "Bonferroni",
+                    false_bh   = "BH"),
+    model_label = factor(k, labels = model_names)
+  )
+
+ggplot(df_false, aes(x = model_label, y = liczba, color = metoda, group = metoda)) +
+  geom_line(linewidth = 1.1) +
+  geom_point(size = 3) +
+  labs(x = "Model", y = "Liczba fałszywych odkryć",
+       title = "Fałszywe odkrycia według metody korekty",
+       color = "Metoda") +
+  scale_color_manual(values = c("Bez korekty" = "red3",
+                                 "Bonferroni"  = "steelblue",
+                                 "BH"          = "darkorange")) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        legend.position = "bottom", plot.title = element_text(hjust = 0.5))
+
+```
+
+\newpage
+
+Bez korekty liczba fałszywych odkryć gwałtownie rośnie wraz z rozmiarem modelu. Korekta Bonferroniego całkowicie ją eliminuje, lecz kosztem utraty mocy (mniej prawdziwych odkryć). Metoda BH stanowi kompromis – kontroluje FDR i zachowuje więcej prawdziwych odkryć niż Bonferroni.
+
+---
+
+# Zadanie 2 – Symulacja 1000 eksperymentów
+
+## Średnia wariancja estymatora $\hat{\beta}_1$
+
+```{r wariancja-beta1}
+# Wartość teoretyczna: Var(beta_1) = sigma^2 * [(X^T X)^{-1}]_{11}
+# Przy X ~ N(0, sigma_x^2 * I), (X^T X) ~ Wishart, E[(X^T X)^{-1}]_{11} = sigma_x^{-2}/(n-k-1)
+# Var(beta_hat_1) = sigma^2 / (sigma_x^2 * (n - k - 1))  [odwrotny Wishart]
+
+df_var <- df_all %>%
+  group_by(model, k) %>%
+  summarise(
+    mean_var_emp  = mean(se_beta1^2),
+    mean_ci_width = mean(ci_width),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    var_teoret  = 1 / (sigma_x^2 * (n - k - 1)),
+    ci_teoret   = 2 * qt(0.975, df = n - k) * sqrt(var_teoret),
+    model_label = factor(k, labels = model_names)
+  ) %>%
+  arrange(k)
+
+tab_var <- df_var %>%
+  select(model_label, mean_var_emp, var_teoret, mean_ci_width, ci_teoret)
+
+# Zmiana nazw kolumn na prostsze
+colnames(tab_var) <- c("Model", "Wariancja (emp.)", "Wariancja (teor.)", 
+                        "Szer. CI (emp.)", "Szer. CI (teor.)")
+
+kable(tab_var, booktabs = TRUE, digits = 5, escape = TRUE,
+      caption = "Średnia empiryczna wariancja $\\hat{\\beta}_1$ i szerokość 95\\% CI w porównaniu z wartościami teoretycznymi.") %>%
+  kable_styling(latex_options = c("hold_position", "striped"), font_size = 9)
+```
+
+Teoretyczna wariancja $\hat{\beta}_1$ przy $\varepsilon \sim \mathcal{N}(0,I)$ i $X$ z rozkładu Wisharta wynosi:
+
+$$
+\mathrm{Var}(\hat{\beta}_1) = \frac{\sigma^2}{\sigma_x^2 \cdot (n - k - 1)} = \frac{n}{n - k - 1},
+$$
+
+gdzie $\sigma^2 = 1$ i $\sigma_x^2 = 1/n$. Estymaty empiryczne dobrze zbiegają do wartości teoretycznych.
+
+## Średnia szerokość 95% przedziału ufności dla $\hat{\beta}_1$
+
+```{r wykres-var-ci, fig.cap="Porównanie empirycznej i teoretycznej średniej wariancji $\\hat{\\beta}_1$ (lewy) oraz szerokości 95\\% CI (prawy) dla 1000 symulacji.", fig.height=4}
+pv1 <- ggplot(df_var, aes(x = model_label, group = 1)) +
+  geom_line(aes(y = mean_var_emp, color = "Empiryczna"), linewidth = 1.1) +
+  geom_point(aes(y = mean_var_emp, color = "Empiryczna"), size = 3) +
+  geom_line(aes(y = var_teoret, color = "Teoretyczna"), linewidth = 1.1, linetype = "dashed") +
+  geom_point(aes(y = var_teoret, color = "Teoretyczna"), size = 3, shape = 17) +
+  labs(x = "Model", y = expression(Var(hat(beta)[1])),
+       title = expression("Wariancja " * hat(beta)[1]),
+       color = "") +
+  scale_color_manual(values = c("Empiryczna" = "steelblue", "Teoretyczna" = "tomato")) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "bottom", plot.title = element_text(hjust = 0.5))
+
+pv2 <- ggplot(df_var, aes(x = model_label, group = 1)) +
+  geom_line(aes(y = mean_ci_width, color = "Empiryczna"), linewidth = 1.1) +
+  geom_point(aes(y = mean_ci_width, color = "Empiryczna"), size = 3) +
+  geom_line(aes(y = ci_teoret, color = "Teoretyczna"), linewidth = 1.1, linetype = "dashed") +
+  geom_point(aes(y = ci_teoret, color = "Teoretyczna"), size = 3, shape = 17) +
+  labs(x = "Model", y = "Szerokość CI",
+       title = "Szerokość 95% CI dla $\\beta_1$",
+       color = "") +
+  scale_color_manual(values = c("Empiryczna" = "steelblue", "Teoretyczna" = "tomato")) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "bottom", plot.title = element_text(hjust = 0.5))
+
+pv1 + pv2
+```
+
+\newpage
+
+## Średnia liczba odkryć
+
+```{r srednia-odkrycia}
+df_disc <- df_all %>%
+  group_by(model, k) %>%
+  summarise(
+    across(c(true_raw, false_raw, true_bonf, false_bonf, true_bh, false_bh), mean),
+    .groups = "drop"
+  ) %>%
+  mutate(model_label = factor(k, labels = model_names))
+```
+
+### Prawdziwe odkrycia
+
+```{r wykres-sym-prawdziwe, fig.cap="Średnia liczba prawdziwych odkryć (z 1000 symulacji) dla trzech procedur testowania.", fig.height=4}
+df_disc_true <- df_disc %>%
+  select(k, model_label, true_raw, true_bonf, true_bh) %>%
+  pivot_longer(cols = c(true_raw, true_bonf, true_bh),
+               names_to = "metoda", values_to = "sr_odkrycia") %>%
+  mutate(metoda = recode(metoda,
+                         true_raw  = "Bez korekty",
+                         true_bonf = "Bonferroni",
+                         true_bh   = "BH"))
+
+ggplot(df_disc_true, aes(x = model_label, y = sr_odkrycia, color = metoda, group = metoda)) +
+  geom_line(linewidth = 1.1) +
+  geom_point(size = 3) +
+  labs(x = "Model", y = "Średnia liczba prawdziwych odkryć",
+       title = "Śr. liczba prawdziwych odkryć – symulacja",
+       color = "Metoda") +
+  scale_color_manual(values = c("Bez korekty" = "forestgreen",
+                                 "Bonferroni"  = "steelblue",
+                                 "BH"          = "darkorange")) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "bottom", plot.title = element_text(hjust = 0.5))
+```
+
+\newpage
+
+### Fałszywe odkrycia
+
+```{r wykres-sym-falszywe, fig.cap="Średnia liczba fałszywych odkryć (z 1000 symulacji) dla trzech procedur testowania.", fig.height=4}
+df_disc_false <- df_disc %>%
+  select(k, model_label, false_raw, false_bonf, false_bh) %>%
+  pivot_longer(cols = c(false_raw, false_bonf, false_bh),
+               names_to = "metoda", values_to = "sr_odkrycia") %>%
+  mutate(metoda = recode(metoda,
+                         false_raw  = "Bez korekty",
+                         false_bonf = "Bonferroni",
+                         false_bh   = "BH"))
+
+ggplot(df_disc_false, aes(x = model_label, y = sr_odkrycia, color = metoda, group = metoda)) +
+  geom_line(linewidth = 1.1) +
+  geom_point(size = 3) +
+  labs(x = "Model", y = "Średnia liczba fałszywych odkryć",
+       title = "Śr. liczba fałszywych odkryć – symulacja",
+       color = "Metoda") +
+  scale_color_manual(values = c("Bez korekty" = "red3",
+                                 "Bonferroni"  = "steelblue",
+                                 "BH"          = "darkorange")) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1), legend.position = "bottom", plot.title = element_text(hjust = 0.5))
+```
+
+## Estymatory FWER i FDR
+
+FWER (Family-Wise Error Rate) definiujemy jako prawdopodobieństwo popełnienia co najmniej jednego błędu I rodzaju:
+
+$$\widehat{\text{FWER}} = \frac{1}{R}\sum_{r=1}^{R} \mathbf{1}[\text{false\_discoveries}_r > 0]$$
+
+FDR (False Discovery Rate) definiujemy jako oczekiwany odsetek fałszywych odkryć wśród wszystkich odrzuconych hipotez:
+
+$$\widehat{\text{FDR}} = \frac{1}{R}\sum_{r=1}^{R} \frac{\text{false}_r}{\max(\text{false}_r + \text{true}_r, 1)}$$
+
+\newpage
+
+```{r fwer-fdr}
+df_fwer_fdr <- df_all %>%
+  group_by(model, k) %>%
+  summarise(
+    FWER_raw  = mean(false_raw  > 0),
+    FWER_bonf = mean(false_bonf > 0),
+    FWER_bh   = mean(false_bh   > 0),
+    FDR_raw   = mean(false_raw  / pmax(false_raw  + true_raw,  1)),
+    FDR_bonf  = mean(false_bonf / pmax(false_bonf + true_bonf, 1)),
+    FDR_bh    = mean(false_bh   / pmax(false_bh   + true_bh,   1)),
+    .groups = "drop"
+  ) %>% arrange(k)
+
+tab_fwer <- df_fwer_fdr %>%
+  select(model, FWER_raw, FWER_bonf, FWER_bh, FDR_raw, FDR_bonf, FDR_bh) %>%
+  rename(
+    Model             = model,
+    `FWER (brak)`     = FWER_raw,
+    `FWER (Bonf.)`    = FWER_bonf,
+    `FWER (BH)`       = FWER_bh,
+    `FDR (brak)`      = FDR_raw,
+    `FDR (Bonf.)`     = FDR_bonf,
+    `FDR (BH)`        = FDR_bh
+  )
+
+kable(tab_fwer, booktabs = TRUE, digits = 3,
+      caption = "Estymatory FWER i FDR dla poszczególnych modeli i procedur testowania (1000 symulacji).") %>%
+  kable_styling(latex_options = c("hold_position", "striped"), font_size = 9) %>%
+  add_header_above(c(" " = 1, "FWER" = 3, "FDR" = 3))
+```
+
+## Teoretyczne oszacowania dla procedur bez korekty i Bonferroniego
+
+Dla procedury **bez korekty** (poziom $\alpha = 0.05$, $m_0$ hipotez zerowych prawdziwych, $m_1 = \min(5, k)$ niezerowych):
+
+$$
+E[\text{FP}] = \alpha \cdot m_0, \quad E[\text{TP}] \approx m_1 \cdot (1 - \beta_{\text{moc}}),
+$$
+
+$$
+\text{FWER} = 1 - (1 - \alpha)^{m_0}.
+$$
+
+Dla **Bonferroniego** ($\alpha_{\text{Bonf}} = \alpha / k$):
+
+$$
+E[\text{FP}]_{\text{Bonf}} = \alpha_{\text{Bonf}} \cdot m_0 = \frac{\alpha}{k} \cdot m_0, \quad \text{FWER}_{\text{Bonf}} \leq \alpha.
+$$
+
+```{r tabela-teor}
+df_teor <- data.frame(k = model_sizes, model = model_names) %>%
+  mutate(
+    m1       = pmin(5, k),
+    m0       = k - m1,
+    alpha    = 0.05,
+    # oczekiwane FP bez korekty
+    EFP_raw  = alpha * m0,
+    # FWER bez korekty
+    FWER_raw_teor = 1 - (1 - alpha)^m0,
+    # oczekiwane FP Bonferroni
+    EFP_bonf = (alpha / k) * m0
+  )
+
+tab_teor <- df_teor %>%
+  select(model, m0, EFP_raw, FWER_raw_teor, EFP_bonf) %>%
+  rename(
+    Model = model,
+    `m_0` = m0,
+    `E[FP] (brak korekty)` = EFP_raw,
+    `FWER (brak korekty)` = FWER_raw_teor,
+    `E[FP] (Bonferroni)` = EFP_bonf
+  )
+
+kable(tab_teor, booktabs = TRUE, digits = 4, escape = TRUE,
+      caption = "Teoretyczne oszacowania oczekiwanej liczby fałszywych odkryć oraz FWER dla procedur bez korekty i z korektą Bonferroniego.") %>%
+  kable_styling(latex_options = c("hold_position", "striped"), font_size = 9)
+```
+
+Bez korekty FWER rośnie bardzo szybko wraz z liczbą testowanych hipotez, osiągając bliskie 1 dla dużych modeli. Bonferroni gwarantuje FWER $\leq \alpha = 0.05$ dla dowolnego $k$, jednak odbywa się to kosztem znacznej redukcji mocy testu.
+
+---
+
+# Podsumowanie
+
+W tabeli poniżej zestawiono kluczowe obserwacje:
+
+| Aspekt | Bez korekty | Bonferroni | BH |
+|---|---|---|---|
+| Kontrola FWER | Nie | Tak ($\leq \alpha$) | Nie (kontroluje FDR) |
+| Kontrola FDR | Nie | Tak (konserwatywna) | Tak ($\leq \alpha$) |
+| Moc testu | Wysoka | Niska | Pośrednia |
+| Liczba FP rośnie wraz z $k$ | Tak | Nie | Nieznacznie |
+
+Metoda Benjaminiego–Hochberga oferuje najlepszy kompromis między kontrolą błędów a mocą testu w analizowanym scenariuszu.

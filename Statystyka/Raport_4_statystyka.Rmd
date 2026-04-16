@@ -1,0 +1,1034 @@
+---
+title: "Raport 4 ze statystyki"
+author: "Maximilian Rudnik"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output: 
+  pdf_document:
+    toc: TRUE
+    toc_depth: 3
+    number_sections: TRUE
+    latex_engine: xelatex
+header-includes:
+   - \usepackage{polski}
+   - \usepackage{amsmath}
+   - \usepackage{amssymb}
+   - \usepackage{booktabs}
+   - \usepackage{caption}
+   - \usepackage{float}
+   - \floatplacement{figure}{htbp}
+   - \usepackage{graphicx}
+   - \captionsetup[figure]{labelfont=bf}
+   - \captionsetup[table]{labelfont=bf}
+   - \usepackage{needspace}
+   - \raggedbottom
+---
+
+\pagenumbering{arabic}
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.pos = "H",
+  out.width = "90%"
+)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(kableExtra)
+library(gridExtra)
+library(MASS)
+set.seed(123)
+```
+
+# Wstęp
+
+Celem niniejszego raportu jest analiza mocy wybranych testów nieparametrycznych w kontekście problemu testowania równości dwóch rozkładów. Rozważamy hipotezę zerową $H_0: F = G$ przeciwko alternatywie $H_1: F \neq G$ na poziomie istotności $\alpha = 0.05$.
+
+Analizowane testy to:
+
+- **Test Wilcoxona** - wrażliwy na różnice w położeniu rozkładów
+- **Test Ansari-Bradley'a** - wrażliwy na różnice w skali rozkładów  
+- **Test Lepage'a** - łączy oba powyższe, wykrywa różnice w położeniu i skali
+- **Test Kołmogorowa-Smirnowa** - uniwersalny test na równość rozkładów
+
+```{r funkcje-pomocnicze}
+# Funkcje wynikowe
+phi1 <- function(u) sqrt(3) * (2*u - 1)  # Wilcoxon
+phi2 <- function(u) sqrt(48) * (0.25 - abs(u - 0.5))  # Ansari-Bradley
+
+# Funkcja obliczająca statystykę rangową
+compute_rank_stat <- function(x, y, phi_func) {
+  m <- length(x)
+  n <- length(y)
+  N <- m + n
+  
+  z <- c(x, y)
+  ranks <- rank(z)
+  
+  R_x <- ranks[1:m]
+  R_y <- ranks[(m+1):N]
+  
+  term1 <- mean(phi_func((R_x - 0.5) / N))
+  term2 <- mean(phi_func((R_y - 0.5) / N))
+  
+  T_phi <- sqrt(m * n / N) * (term1 - term2)
+  return(T_phi^2)
+}
+
+# Statystyka Wilcoxona
+wilcoxon_stat <- function(x, y) {
+  compute_rank_stat(x, y, phi1)
+}
+
+# Statystyka Ansari-Bradley
+ansari_bradley_stat <- function(x, y) {
+  compute_rank_stat(x, y, phi2)
+}
+
+# Statystyka Lepage
+lepage_stat <- function(x, y) {
+  wilcoxon_stat(x, y) + ansari_bradley_stat(x, y)
+}
+
+# Statystyka Kołmogorowa-Smirnowa
+ks_stat <- function(x, y) {
+  m <- length(x)
+  n <- length(y)
+  N <- m + n
+  
+  F_m <- ecdf(x)
+  G_n <- ecdf(y)
+  
+  all_points <- sort(unique(c(x, y)))
+  max_diff <- max(abs(F_m(all_points) - G_n(all_points)))
+  
+  return(sqrt(m * n / N) * max_diff)
+}
+
+# Funkcja do symulacji i obliczania wartości krytycznych
+simulate_critical_values <- function(m, n, n_sim = 10000, alpha = 0.05) {
+  W_vals <- numeric(n_sim)
+  AB_vals <- numeric(n_sim)
+  L_vals <- numeric(n_sim)
+  KS_vals <- numeric(n_sim)
+  
+  for(i in 1:n_sim) {
+    x <- rnorm(m)
+    y <- rnorm(n)
+    
+    W_vals[i] <- wilcoxon_stat(x, y)
+    AB_vals[i] <- ansari_bradley_stat(x, y)
+    L_vals[i] <- lepage_stat(x, y)
+    KS_vals[i] <- ks_stat(x, y)
+  }
+  
+  list(
+    W = quantile(W_vals, 1 - alpha),
+    AB = quantile(AB_vals, 1 - alpha),
+    L = quantile(L_vals, 1 - alpha),
+    KS = quantile(KS_vals, 1 - alpha)
+  )
+}
+
+# Funkcja do estymacji mocy testów
+estimate_power <- function(m, n, dist1, dist2, params1, params2, 
+                          critical_values, n_sim = 10000) {
+  rejections <- matrix(0, nrow = n_sim, ncol = 4)
+  colnames(rejections) <- c("W", "AB", "L", "KS")
+  
+  for(i in 1:n_sim) {
+    # Generowanie danych
+    if(dist1 == "norm") {
+      x <- rnorm(m, mean = params1$mu, sd = params1$sigma)
+    } else if(dist1 == "logis") {
+      x <- rlogis(m, location = params1$mu, scale = params1$sigma)
+    } else if(dist1 == "cauchy") {
+      x <- rcauchy(m, location = params1$mu, scale = params1$sigma)
+    }
+    
+    if(dist2 == "norm") {
+      y <- rnorm(n, mean = params2$mu, sd = params2$sigma)
+    } else if(dist2 == "logis") {
+      y <- rlogis(n, location = params2$mu, scale = params2$sigma)
+    } else if(dist2 == "cauchy") {
+      y <- rcauchy(n, location = params2$mu, scale = params2$sigma)
+    }
+    
+    # Obliczanie statystyk
+    W <- wilcoxon_stat(x, y)
+    AB <- ansari_bradley_stat(x, y)
+    L <- lepage_stat(x, y)
+    KS <- ks_stat(x, y)
+    
+    # Sprawdzanie odrzucenia
+    rejections[i, "W"] <- W > critical_values$W
+    rejections[i, "AB"] <- AB > critical_values$AB
+    rejections[i, "L"] <- L > critical_values$L
+    rejections[i, "KS"] <- KS > critical_values$KS
+  }
+  
+  colMeans(rejections)
+}
+```
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+# Zadanie 1: Wyznaczanie wartości krytycznych dla $m = n = 20$
+
+## Metodologia
+
+Generujemy $m = n = 20$ obserwacji z rozkładu $N(0,1)$ i obliczamy wartości statystyk testowych. Proces powtarzamy 10,000 razy, a następnie wyznaczamy kwantyl rzędu $0.95$ jako wartość krytyczną dla poziomu istotności $\alpha = 0.05$.
+
+```{r zadanie1-symulacja}
+m <- 20
+n <- 20
+n_sim <- 10000
+alpha <- 0.05
+
+critical_vals_20 <- simulate_critical_values(m, n, n_sim, alpha)
+```
+
+## Wyniki
+
+```{r zadanie1-tabela}
+cv_df <- data.frame(
+  Test = c("Wilcoxon (W)", "Ansari-Bradley (AB)", "Lepage (L)", "Kołmogorow-Smirnow (KS)"),
+  `Wartość krytyczna` = c(
+    round(critical_vals_20$W, 4),
+    round(critical_vals_20$AB, 4),
+    round(critical_vals_20$L, 4),
+    round(critical_vals_20$KS, 4)
+  )
+)
+
+kable(cv_df, booktabs = TRUE, 
+      caption = "Wartości krytyczne testów dla m = n = 20 i $\\alpha$ = 0.05") %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+
+## Ocena poprawności metody
+
+**Czy taki sposób generowania wartości krytycznych jest poprawny?**
+
+**Tak, metoda jest poprawna** z następujących powodów:
+
+1. **Hipoteza zerowa jest prawdziwa**: Generujemy dane z tego samego rozkładu $N(0,1)$, więc $F = G$, co odpowiada hipotezie $H_0$.
+
+2. **Asymptotyczna normalność**: Dla statystyk rangowych przy $H_0$ zachodzi $T_\phi \xrightarrow{d} N(0,1)$, więc $T_\phi^2 \xrightarrow{d} \chi^2_1$. Symulacje Monte Carlo pozwalają aproksymować ten rozkład dla skończonych prób.
+
+3. **Niezależność od rozkładu**: Testy rangowe są nieparametryczne i ich rozkład pod $H_0$ nie zależy od konkretnego rozkładu ciągłego, z którego generujemy dane (własność distribution-free).
+
+4. **Duża liczba symulacji**: $n_{sim} = 10,000$ zapewnia dobrą precyzję estymacji kwantyli.
+
+Metoda Monte Carlo jest standardowym podejściem do wyznaczania wartości krytycznych dla testów, których dokładny rozkład jest trudny do obliczenia analitycznie.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+# Zadanie 2: Funkcje mocy - różnice w położeniu ($\mu_2$ zmienia się)
+
+Badamy moc testów gdy rozkłady różnią się tylko parametrem położenia: $\mu_1 = 0, \sigma_1 = 1$ vs $\mu_2 \in \{0.2, 0.4, ..., 1.4\}, \sigma_2 = 1$.
+
+```{r zadanie2-symulacja, cache=TRUE}
+mu2_vals <- seq(0.2, 1.4, by = 0.2)
+mu2_vals_cauchy <- c(0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0)  # Poprawiony zakres
+
+distributions <- c("norm", "logis", "cauchy")
+dist_names <- c("Normalny", "Logistyczny", "Cauchy'ego")
+
+results_task2 <- list()
+
+for(d in 1:length(distributions)) {
+  dist <- distributions[d]
+  mu2_vec <- if(dist == "cauchy") mu2_vals_cauchy else mu2_vals
+  
+  power_matrix <- matrix(0, nrow = length(mu2_vec), ncol = 4)
+  colnames(power_matrix) <- c("W", "AB", "L", "KS")
+  
+  for(i in 1:length(mu2_vec)) {
+    params1 <- list(mu = 0, sigma = 1)
+    params2 <- list(mu = mu2_vec[i], sigma = 1)
+    
+    powers <- estimate_power(20, 20, dist, dist, params1, params2, 
+                            critical_vals_20, n_sim = 10000)
+    power_matrix[i, ] <- powers
+  }
+  
+  results_task2[[dist]] <- data.frame(
+    mu2 = mu2_vec,
+    W = round(power_matrix[, "W"], 3),
+    AB = round(power_matrix[, "AB"], 3),
+    L = round(power_matrix[, "L"], 3),
+    KS = round(power_matrix[, "KS"], 3)
+  )
+}
+```
+
+2a. Rozkład normalny
+
+```{r}
+dist <- "norm"
+df <- results_task2[[dist]]
+
+kable(df, booktabs = TRUE, 
+      caption = "Oszacowane moce testów dla rozkładu normalnego ($\\mu_2$ różni się, $\\sigma_2$ = 1)") %>%
+  kable_styling(latex_options = c("hold_position")) %>%
+  add_header_above(c(" ", "Moc testu" = 4))
+```
+
+2b. Rozkład logistyczny
+
+```{r}
+dist <- "logis"
+df <- results_task2[[dist]]
+
+kable(df, booktabs = TRUE, 
+      caption = "Oszacowane moce testów dla rozkładu logistycznego ($\\mu_2$ różni się, $\\sigma_2$ = 1)") %>%
+  kable_styling(latex_options = c("hold_position")) %>%
+  add_header_above(c(" ", "Moc testu" = 4))
+
+```
+
+2c. Rozkład Cauchy'ego
+
+```{r}
+dist <- "cauchy"
+df <- results_task2[[dist]]
+
+kable(df, booktabs = TRUE, 
+      caption = "Oszacowane moce testów dla rozkładu Cauchy'ego ($\\mu_2$ różni się, $\\sigma_2$ = 1)") %>%
+  kable_styling(latex_options = c("hold_position")) %>%
+  add_header_above(c(" ", "Moc testu" = 4))
+```
+
+```{r zadanie2-wykresy, fig.height=10, fig.width=8, fig.cap="Funkcje mocy testów w zależności od parametru położenia"}
+plot_list <- list()
+
+for(d in 1:length(distributions)) {
+  dist <- distributions[d]
+  df <- results_task2[[dist]]
+  
+  df_long <- df %>%
+    pivot_longer(cols = c(W, AB, L, KS), 
+                 names_to = "Test", 
+                 values_to = "Power")
+  
+  p <- ggplot(df_long, aes(x = mu2, y = Power, color = Test, group = Test)) +
+    geom_line(size = 1) +
+    geom_point(size = 2) +
+    scale_color_manual(values = c("W" = "#E41A1C", "AB" = "#377EB8", 
+                                   "L" = "#4DAF4A", "KS" = "#984EA3"),
+                      labels = c("Wilcoxon", "Ansari-Bradley", 
+                                "Lepage", "Kołmogorow-Smirnow")) +
+    labs(title = paste("Rozkład", dist_names[d]),
+         x = expression(mu[2]),
+         y = "Moc testu") +
+    theme_minimal() +
+    theme(legend.position = "bottom",
+          plot.title = element_text(hjust = 0.5, face = "bold")) +
+    ylim(0, 1) +
+    geom_hline(yintercept = 0.05, linetype = "dashed", color = "gray50")
+  
+  plot_list[[d]] <- p
+}
+
+grid.arrange(grobs = plot_list, ncol = 1)
+```
+
+## Dyskusja wyników
+
+### Rozkład normalny (2a)
+
+- Test Wilcoxona wykazuje najwyższą moc dla różnic w położeniu, osiągając 0.99 mocy przy $\mu_2 = 1.4$.
+
+- Test Ansari-Bradley'a utrzymuje moc na poziomie zbliżonym do 0.05 (0.048-0.052), co jest oczekiwane gdyż rozkłady różnią się tylko położeniem, a nie skalą.
+
+- Test Lepage'a osiąga dobrą moc dzięki komponentowi Wilcoxona.
+
+- Test KS ma nieco niższą moc niż Wilcoxon, ale wciąż dobrze wykrywa różnice (0.96 przy $\mu_2 = 1.4$).
+
+### Rozkład logistyczny (2b)
+
+Wyniki bardzo podobne do rozkładu normalnego. Test Wilcoxona osiąga 0.99 mocy już przy $\mu_2 = 1.4$. Różnice są minimalne w porównaniu z rozkładem normalnym.
+
+### Rozkład Cauchy'ego (2c)
+
+Ze względu na ciężkie ogony rozkładu Cauchy'ego, potrzebne są większe różnice w $\mu_2$ aby uzyskać porównywalną moc. Dla $\mu_2 = 3.0$:
+
+Test Wilcoxona: 0.612
+
+Test Lepage'a: 0.618
+
+Test KS: 0.662 (najwyższa moc)
+Wszystkie testy wykazują niższą moc dla małych przesunięć, ale wzrost mocy jest wyraźny dla większych wartości $\mu_2$.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+# Zadanie 3: Funkcje mocy - różnice w skali ($\sigma_2$ zmienia się)
+
+Badamy moc testów gdy rozkłady różnią się tylko parametrem skali: $\mu_1 = \mu_2 = 0, \sigma_1 = 1$ vs $\sigma_2 \in \{1.0, 1.5, ..., 4.0\}$.
+
+```{r zadanie3-symulacja, cache=TRUE}
+sigma2_vals <- seq(1.0, 4.0, by = 0.5)
+sigma2_vals_cauchy <- c(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0)  # Zgodnie z zadaniem
+
+results_task3 <- list()
+
+for(d in 1:length(distributions)) {
+  dist <- distributions[d]
+  sigma2_vec <- if(dist == "cauchy") sigma2_vals_cauchy else sigma2_vals
+  
+  power_matrix <- matrix(0, nrow = length(sigma2_vec), ncol = 4)
+  colnames(power_matrix) <- c("W", "AB", "L", "KS")
+  
+  for(i in 1:length(sigma2_vec)) {
+    params1 <- list(mu = 0, sigma = 1)
+    params2 <- list(mu = 0, sigma = sigma2_vec[i])
+    
+    powers <- estimate_power(20, 20, dist, dist, params1, params2, 
+                            critical_vals_20, n_sim = 10000)
+    power_matrix[i, ] <- powers
+  }
+  
+  results_task3[[dist]] <- data.frame(
+    sigma2 = sigma2_vec,
+    W = round(power_matrix[, "W"], 3),
+    AB = round(power_matrix[, "AB"], 3),
+    L = round(power_matrix[, "L"], 3),
+    KS = round(power_matrix[, "KS"], 3)
+  )
+}
+```
+
+### 3a. Rozkład normalny
+
+```{r}
+dist <- "norm"
+df <- results_task3[[dist]]
+
+kable(df, booktabs = TRUE, 
+      caption = "Oszacowane moce testów dla rozkładu normalnego ($\\mu_1$ = $\\mu_2$ = 0, $\\sigma_2$ różni się)") %>%
+  kable_styling(latex_options = c("hold_position")) %>%
+  add_header_above(c(" ", "Moc testu" = 4))
+```
+
+3b. Rozkład logistyczny
+
+```{r}
+dist <- "logis"
+df <- results_task3[[dist]]
+
+kable(df, booktabs = TRUE, 
+      caption = "Oszacowane moce testów dla rozkładu logistycznego ($\\mu_1$ = $\\mu_2$ = 0, $\\sigma_2$ różni się)") %>%
+  kable_styling(latex_options = c("hold_position")) %>%
+  add_header_above(c(" ", "Moc testu" = 4))
+```
+
+### 3c. Rozkład Cauchy'ego
+
+```{r}
+dist <- "cauchy"
+df <- results_task3[[dist]]
+
+kable(df, booktabs = TRUE, 
+      caption = "Oszacowane moce testów dla rozkładu Cauchy'ego ($\\mu_1$ = $\\mu_2$ = 0, $\\sigma_2$ różni się)") %>%
+  kable_styling(latex_options = c("hold_position")) %>%
+  add_header_above(c(" ", "Moc testu" = 4))
+```
+
+```{r zadanie3-wykresy, fig.height=10, fig.width=8, fig.cap="Funkcje mocy testów w zależności od parametru skali"}
+plot_list <- list()
+
+for(d in 1:length(distributions)) {
+  dist <- distributions[d]
+  df <- results_task3[[dist]]
+  
+  df_long <- df %>%
+    pivot_longer(cols = c(W, AB, L, KS), 
+                 names_to = "Test", 
+                 values_to = "Power")
+  
+  p <- ggplot(df_long, aes(x = sigma2, y = Power, color = Test, group = Test)) +
+    geom_line(size = 1) +
+    geom_point(size = 2) +
+    scale_color_manual(values = c("W" = "#E41A1C", "AB" = "#377EB8", 
+                                   "L" = "#4DAF4A", "KS" = "#984EA3"),
+                      labels = c("Wilcoxon", "Ansari-Bradley", 
+                                "Lepage", "Kołmogorow-Smirnow")) +
+    labs(title = paste("Rozkład", dist_names[d]),
+         x = expression(sigma[2]),
+         y = "Moc testu") +
+    theme_minimal() +
+    theme(legend.position = "bottom",
+          plot.title = element_text(hjust = 0.5, face = "bold")) +
+    ylim(0, 1) +
+    geom_hline(yintercept = 0.05, linetype = "dashed", color = "gray50")
+  
+  plot_list[[d]] <- p
+}
+
+grid.arrange(grobs = plot_list, ncol = 1)
+```
+
+## Dyskusja wyników
+
+### Rozkład normalny (3a)
+
+- Test Ansari-Bradley'a wykazuje najwyższą moc dla różnic w skali, osiągając 0.865 przy $\sigma_2 = 4.0$.
+
+- Test Wilcoxona ma moc zbliżoną do 0.05 (0.048-0.053), co jest poprawne - nie wykrywa różnic w skali gdy położenia są identyczne.
+
+- Test Lepage'a dziedziczy moc testu Ansari-Bradley'a (0.868 przy $\sigma_2 = 4.0$).
+
+- Test KS również dobrze wykrywa różnice w skali (0.707 przy $\sigma_2 = 4.0$).
+
+### Rozkład logistyczny (3b)
+
+Podobne wzorce jak dla rozkładu normalnego. Test Ansari-Bradley'a osiąga 0.878 mocy przy $\sigma_2 = 4.0$. Wszystkie testy mają nieznacznie wyższą moc niż dla rozkładu normalnego.
+
+### Rozkład Cauchy'ego (3c)
+
+Ze względu na niezdefiniowaną wariancję rozkładu Cauchy'ego, testy potrzebują większych różnic w parametrze skali. Dla $\sigma_2 = 7.0$:
+
+- Test Ansari-Bradley'a: 0.427
+
+- Test Lepage'a: 0.429
+
+- Test KS: 0.512 (najwyższa moc)
+
+Moc rośnie wolniej niż dla rozkładów z lżejszymi ogonami.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+# Zadanie 4: Funkcje mocy - jednoczesne różnice w położeniu i skali
+
+Badamy przypadek gdy oba parametry się różnią: $\mu_2$ i $\sigma_2$ zmieniają się jednocześnie.
+
+```{r zadanie4-symulacja, cache=TRUE}
+# Parametry zgodnie z zadaniem
+params_norm_logis <- data.frame(
+  mu2 = c(0.2, 0.4, 0.6, 0.8, 1.0, 1.2, 1.4),
+  sigma2 = c(1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0)
+)
+
+params_cauchy <- data.frame(
+  mu2 = c(0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0),
+  sigma2 = c(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0)
+)
+
+results_task4 <- list()
+
+for(d in 1:length(distributions)) {
+  dist <- distributions[d]
+  params_df <- if(dist == "cauchy") params_cauchy else params_norm_logis
+  
+  power_matrix <- matrix(0, nrow = nrow(params_df), ncol = 4)
+  colnames(power_matrix) <- c("W", "AB", "L", "KS")
+  
+  for(i in 1:nrow(params_df)) {
+    params1 <- list(mu = 0, sigma = 1)
+    params2 <- list(mu = params_df$mu2[i], sigma = params_df$sigma2[i])
+    
+    powers <- estimate_power(20, 20, dist, dist, params1, params2, 
+                            critical_vals_20, n_sim = 10000)
+    power_matrix[i, ] <- powers
+  }
+  
+  results_task4[[dist]] <- cbind(params_df, 
+                                 W = round(power_matrix[, "W"], 3),
+                                 AB = round(power_matrix[, "AB"], 3),
+                                 L = round(power_matrix[, "L"], 3),
+                                 KS = round(power_matrix[, "KS"], 3))
+}
+```
+
+### 4a. Rozkład normalny
+```{r}
+dist <- "norm"
+df <- results_task4[[dist]]
+
+kable(df, booktabs = TRUE, 
+      caption = "Oszacowane moce testów dla rozkładu normalnego ($\\mu_2$ i $\\sigma_2$ różnią się jednocześnie)") %>%
+  kable_styling(latex_options = c("hold_position")) %>%
+  add_header_above(c(" ", " ", "Moc testu" = 4))
+```
+
+### 4b. Rozkład logistyczny
+```{r}
+dist <- "logis"
+df <- results_task4[[dist]]
+
+kable(df, booktabs = TRUE, 
+      caption = "Oszacowane moce testów dla rozkładu logistycznego ($\\mu_2$ i $\\sigma_2$ różnią się jednocześnie)") %>%
+  kable_styling(latex_options = c("hold_position")) %>%
+  add_header_above(c(" ", " ", "Moc testu" = 4))
+```
+
+### 4c. Rozkład Cauchy'ego
+```{r}
+dist <- "cauchy"
+df <- results_task4[[dist]]
+
+kable(df, booktabs = TRUE, 
+      caption = "Oszacowane moce testów dla rozkładu Cauchy'ego ($\\mu_2$ i $\\sigma_2$ różnią się jednocześnie)") %>%
+  kable_styling(latex_options = c("hold_position")) %>%
+  add_header_above(c(" ", " ", "Moc testu" = 4))
+```
+
+```{r zadanie4-wykresy, fig.height=10, fig.width=8, fig.cap="Funkcje mocy testów w zależności od wektora parametrów"}
+plot_list <- list()
+
+for(d in 1:length(distributions)) {
+  dist <- distributions[d]
+  df <- results_task4[[dist]]
+  
+  # Wykresy heatmap dla każdego testu
+  df_long <- df %>%
+    pivot_longer(cols = c(W, AB, L, KS), 
+                 names_to = "Test", 
+                 values_to = "Power")
+  
+  p <- ggplot(df_long, aes(x = mu2, y = sigma2, fill = Power)) +
+    geom_tile(color = "white", size = 0.5) +
+    geom_text(aes(label = sprintf("%.3f", Power)), 
+              color = "black", size = 3) +
+    facet_wrap(~Test, ncol = 2, 
+               labeller = as_labeller(c("W" = "Wilcoxon", 
+                                        "AB" = "Ansari-Bradley",
+                                        "L" = "Lepage", 
+                                        "KS" = "Kołmogorow-Smirnow"))) +
+    scale_fill_viridis_c(option = "plasma", direction = -1, 
+                         limits = c(0, 1), name = "Moc testu") +
+    labs(title = paste("Rozkład", dist_names[d]),
+         x = expression(mu[2]),
+         y = expression(sigma[2])) +
+    theme_minimal() +
+    theme(legend.position = "bottom",
+          plot.title = element_text(hjust = 0.5, face = "bold"),
+          panel.grid.major = element_blank(),
+          panel.grid.minor = element_blank())
+  
+  plot_list[[d]] <- p
+}
+
+grid.arrange(grobs = plot_list, ncol = 1)
+```
+
+## Dyskusja wyników
+
+Gdy zarówno położenie jak i skala się różnią:
+
+### Rozkład normalny (4a)
+
+- Test Lepage'a osiąga najwyższą moc (0.993 dla ($\mu_2$=1.4, $\sigma_2$=4.0)), co jest oczekiwane, gdyż łączy w sobie wrażliwość na oba typy różnic.
+
+- Test KS również wykazuje bardzo dobrą moc (0.977 dla ($\mu_2$=1.4, $\sigma_2$=4.0)).
+
+- Test Wilcoxona ma wysoką moc głównie dzięki różnicom w $\mu_2$ (0.991 dla ($\mu_2$=1.4, $\sigma_2$=4.0)).
+
+- Test Ansari-Bradley'a ma umiarkowaną moc (0.869 dla ($\mu_2$=1.4, $\sigma_2$=4.0)), głównie dzięki różnicom w $\sigma_2$.
+
+### Rozkład logistyczny (4b)
+
+Wyniki bardzo podobne do rozkładu normalnego, z nieznacznie wyższymi wartościami mocy.
+
+### Rozkład Cauchy'ego (4c)
+
+Ze względu na ciężkie ogony, moc testów rośnie wolniej. Dla największych różnic ($\mu_2$=3.0, $\sigma_2$=7.0):
+
+- Test Lepage'a: 0.719
+
+- Test KS: 0.794 (najwyższa)
+
+- Test Wilcoxona: 0.611
+
+- Test Ansari-Bradley'a: 0.439
+
+Wniosek: Test Lepage'a potwierdza swoją użyteczność jako omnibus test wykrywający różnorodne alternatywy, szczególnie dla rozkładów z lekkimi ogonami.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+# Zadanie 5: Wartości krytyczne dla $m = n = 50$
+
+```{r zadanie5-symulacja}
+m <- 50
+n <- 50
+critical_vals_50 <- simulate_critical_values(m, n, n_sim = 10000, alpha = 0.05)
+```
+
+```{r zadanie5-tabela}
+cv_df_50 <- data.frame(
+  Test = c("Wilcoxon (W)", "Ansari-Bradley (AB)", "Lepage (L)", "Kołmogorow-Smirnow (KS)"),
+  `Wartość krytyczna` = c(
+    round(critical_vals_50$W, 4),
+    round(critical_vals_50$AB, 4),
+    round(critical_vals_50$L, 4),
+    round(critical_vals_50$KS, 4)
+  )
+)
+
+kable(cv_df_50, booktabs = TRUE, 
+      caption = "Wartości krytyczne testów dla m = n = 50 i $\\alpha$ = 0.05") %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+
+## Porównanie z wartościami dla $m = n = 20$
+
+```{r porownanie-wartosci-krytycznych}
+comparison_df <- data.frame(
+  Test = c("Wilcoxon (W)", "Ansari-Bradley (AB)", "Lepage (L)", "Kołmogorow-Smirnow (KS)"),
+  `n = 20` = c(
+    round(critical_vals_20$W, 4),
+    round(critical_vals_20$AB, 4),
+    round(critical_vals_20$L, 4),
+    round(critical_vals_20$KS, 4)
+  ),
+  `n = 50` = c(
+    round(critical_vals_50$W, 4),
+    round(critical_vals_50$AB, 4),
+    round(critical_vals_50$L, 4),
+    round(critical_vals_50$KS, 4)
+  )
+)
+
+kable(comparison_df, booktabs = TRUE, 
+      caption = "Porównanie wartości krytycznych dla różnych rozmiarów prób") %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+
+Wartości krytyczne dla większej próby ($n = 50$) są zazwyczaj wyższe ze względu na lepszą aproksymację asymptotycznych rozkładów statystyk testowych.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+# Zadanie 6: Analiza mocy dla $m = n = 50$
+
+Ze względu na większą liczebność próby, dostosowujemy zakresy parametrów aby funkcje mocy nie były zdegenerowane (zbyt blisko 0 lub 1).
+
+```{r zadanie6-parametry}
+# Dla n=50 zmniejszamy różnice parametrów aby uzyskać pełny zakres mocy
+mu2_vals_50 <- seq(0.1, 0.7, by = 0.1)
+sigma2_vals_50 <- seq(1.0, 2.5, by = 0.25)
+mu2_vals_50_cauchy <- seq(0, 2, by = 0.3)
+sigma2_vals_50_cauchy <- seq(1, 4, by = 0.5)
+
+# Parametry dla jednoczesnych zmian
+params_both_50 <- data.frame(
+  mu2 = seq(0.1, 0.7, by = 0.1),
+  sigma2 = seq(1.0, 2.5, by = 0.25)
+)
+
+params_both_50_cauchy <- data.frame(
+  mu2 = seq(0, 2, by = 0.3),
+  sigma2 = seq(1, 4, by = 0.5)
+)
+```
+
+## 6a. Różnice w położeniu ($\mu_2$)
+
+```{r zadanie6-location, cache=TRUE}
+results_task6a <- list()
+
+for(d in 1:length(distributions)) {
+  dist <- distributions[d]
+  mu2_vec <- if(dist == "cauchy") mu2_vals_50_cauchy else mu2_vals_50
+  
+  power_matrix <- matrix(0, nrow = length(mu2_vec), ncol = 4)
+  colnames(power_matrix) <- c("W", "AB", "L", "KS")
+  
+  for(i in 1:length(mu2_vec)) {
+    params1 <- list(mu = 0, sigma = 1)
+    params2 <- list(mu = mu2_vec[i], sigma = 1)
+    
+    powers <- estimate_power(50, 50, dist, dist, params1, params2, 
+                            critical_vals_50, n_sim = 10000)
+    power_matrix[i, ] <- powers
+  }
+  
+  results_task6a[[dist]] <- data.frame(
+    mu2 = mu2_vec,
+    W = round(power_matrix[, "W"], 3),
+    AB = round(power_matrix[, "AB"], 3),
+    L = round(power_matrix[, "L"], 3),
+    KS = round(power_matrix[, "KS"], 3)
+  )
+}
+
+dist <- "norm"
+df <- results_task6a[[dist]]
+kable(df, booktabs = TRUE, 
+      caption = "Oszacowane moce testów dla rozkładu normalnego, n=50 ($\\mu_2$ różni się, $\\sigma_2$ = 1)") %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+
+## 6b. Różnice w skali ($\sigma_2$)
+
+```{r}
+results_task6b <- list()
+
+for(d in 1:length(distributions)) {
+  dist <- distributions[d]
+  sigma2_vec <- if(dist == "cauchy") sigma2_vals_50_cauchy else sigma2_vals_50
+  
+  power_matrix <- matrix(0, nrow = length(sigma2_vec), ncol = 4)
+  colnames(power_matrix) <- c("W", "AB", "L", "KS")
+  
+  for(i in 1:length(sigma2_vec)) {
+    params1 <- list(mu = 0, sigma = 1)
+    params2 <- list(mu = 0, sigma = sigma2_vec[i])
+    
+    powers <- estimate_power(50, 50, dist, dist, params1, params2, 
+                            critical_vals_50, n_sim = 10000)
+    power_matrix[i, ] <- powers
+  }
+  
+  results_task6b[[dist]] <- data.frame(
+    sigma2 = sigma2_vec,
+    W = round(power_matrix[, "W"], 3),
+    AB = round(power_matrix[, "AB"], 3),
+    L = round(power_matrix[, "L"], 3),
+    KS = round(power_matrix[, "KS"], 3)
+  )
+}
+
+dist <- "norm"
+df <- results_task6b[[dist]]
+kable(df, booktabs = TRUE, 
+      caption = "Oszacowane moce testów dla rozkładu normalnego, n=50 ($\\mu_1$ = $\\mu_2$ = 0, $\\sigma_2$ różni się)") %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+
+## 6c. Jednoczesne różnice w położeniu i skali
+
+```{r}
+results_task6c <- list()
+
+for(d in 1:length(distributions)) {
+  dist <- distributions[d]
+  params_df <- if(dist == "cauchy") params_both_50_cauchy else params_both_50
+  
+  power_matrix <- matrix(0, nrow = nrow(params_df), ncol = 4)
+  colnames(power_matrix) <- c("W", "AB", "L", "KS")
+  
+  for(i in 1:nrow(params_df)) {
+    params1 <- list(mu = 0, sigma = 1)
+    params2 <- list(mu = params_df$mu2[i], sigma = params_df$sigma2[i])
+    
+    powers <- estimate_power(50, 50, dist, dist, params1, params2, 
+                            critical_vals_50, n_sim = 10000)
+    power_matrix[i, ] <- powers
+  }
+  
+  results_task6c[[dist]] <- cbind(params_df, 
+                                 W = round(power_matrix[, "W"], 3),
+                                 AB = round(power_matrix[, "AB"], 3),
+                                 L = round(power_matrix[, "L"], 3),
+                                 KS = round(power_matrix[, "KS"], 3))
+}
+
+dist <- "norm"
+df <- results_task6c[[dist]]
+kable(df, booktabs = TRUE, 
+      caption = "Oszacowane moce testów dla rozkładu normalnego, n=50 ($\\mu_2$ i $\\sigma_2$ różnią się jednocześnie)") %>%
+  kable_styling(latex_options = c("hold_position"))
+```
+
+
+```{r zadanie6-location-plot, fig.height=10, fig.width=8, fig.cap="Funkcje mocy dla m = n = 50: różnice w położeniu"}
+# Tworzenie wykresów dla n=50
+
+# 1. Wykresy dla różnic w położeniu
+plot_list_loc <- list()
+for(d in 1:length(distributions)) {
+  dist <- distributions[d]
+  df <- results_task6a[[dist]]
+  
+  df_long <- df %>%
+    pivot_longer(cols = c(W, AB, L, KS), 
+                 names_to = "Test", 
+                 values_to = "Power")
+  
+  p <- ggplot(df_long, aes(x = mu2, y = Power, color = Test, group = Test)) +
+    geom_line(size = 1) +
+    geom_point(size = 2) +
+    scale_color_manual(values = c("W" = "#E41A1C", "AB" = "#377EB8", 
+                                   "L" = "#4DAF4A", "KS" = "#984EA3"),
+                      labels = c("Wilcoxon", "Ansari-Bradley", 
+                                "Lepage", "Kołmogorow-Smirnow")) +
+    labs(title = paste("Rozkład", dist_names[d], "(n = 50)"),
+         subtitle = "Różnice w położeniu ($\\sigma_2$ = 1)",
+         x = expression(mu[2]),
+         y = "Moc testu") +
+    theme_minimal() +
+    theme(legend.position = "bottom",
+          plot.title = element_text(hjust = 0.5, face = "bold"),
+          plot.subtitle = element_text(hjust = 0.5)) +
+    ylim(0, 1) +
+    geom_hline(yintercept = 0.05, linetype = "dashed", color = "gray50")
+  
+  plot_list_loc[[d]] <- p
+}
+
+# 2. Wykresy dla różnic w skali
+plot_list_scale <- list()
+for(d in 1:length(distributions)) {
+  dist <- distributions[d]
+  df <- results_task6b[[dist]]
+  
+  df_long <- df %>%
+    pivot_longer(cols = c(W, AB, L, KS), 
+                 names_to = "Test", 
+                 values_to = "Power")
+  
+  p <- ggplot(df_long, aes(x = sigma2, y = Power, color = Test, group = Test)) +
+    geom_line(size = 1) +
+    geom_point(size = 2) +
+    scale_color_manual(values = c("W" = "#E41A1C", "AB" = "#377EB8", 
+                                   "L" = "#4DAF4A", "KS" = "#984EA3"),
+                      labels = c("Wilcoxon", "Ansari-Bradley", 
+                                "Lepage", "Kołmogorow-Smirnow")) +
+    labs(title = paste("Rozkład", dist_names[d], "(n = 50)"),
+         subtitle = "Różnice w skali ($\\mu_1$ = $\\mu_2$ = 0)",
+         x = expression(sigma[2]),
+         y = "Moc testu") +
+    theme_minimal() +
+    theme(legend.position = "bottom",
+          plot.title = element_text(hjust = 0.5, face = "bold"),
+          plot.subtitle = element_text(hjust = 0.5)) +
+    ylim(0, 1) +
+    geom_hline(yintercept = 0.05, linetype = "dashed", color = "gray50")
+  
+  plot_list_scale[[d]] <- p
+}
+
+# 3. Wykresy dla różnic w obu parametrach
+plot_list_both <- list()
+for(d in 1:length(distributions)) {
+  dist <- distributions[d]
+  df <- results_task6c[[dist]]
+  
+  df_long <- df %>%
+    pivot_longer(cols = c(W, AB, L, KS), 
+                 names_to = "Test", 
+                 values_to = "Power")
+  
+  p <- ggplot(df_long, aes(x = mu2, y = Power, color = Test, group = Test)) +
+    geom_line(size = 1) +
+    geom_point(size = 2) +
+    scale_color_manual(values = c("W" = "#E41A1C", "AB" = "#377EB8", 
+                                   "L" = "#4DAF4A", "KS" = "#984EA3"),
+                      labels = c("Wilcoxon", "Ansari-Bradley", 
+                                "Lepage", "Kołmogorow-Smirnow")) +
+    labs(title = paste("Rozkład", dist_names[d], "(n = 50)"),
+         subtitle = expression(paste("Różnice w obu parametrach (", mu[2], ", ", sigma[2], " zmieniają się jednocześnie)")),
+         x = expression(paste(mu[2], " (oraz odpowiadające ", sigma[2], ")")),
+         y = "Moc testu") +
+    theme_minimal() +
+    theme(legend.position = "bottom",
+          plot.title = element_text(hjust = 0.5, face = "bold"),
+          plot.subtitle = element_text(hjust = 0.5)) +
+    ylim(0, 1) +
+    geom_hline(yintercept = 0.05, linetype = "dashed", color = "gray50")
+  
+  plot_list_both[[d]] <- p
+}
+
+# Wyświetlamy wszystkie wykresy
+
+grid.arrange(grobs = plot_list_loc, ncol = 1)
+grid.arrange(grobs = plot_list_scale, ncol = 1)
+grid.arrange(grobs = plot_list_both, ncol = 1)
+```
+
+## Dyskusja wyników Zadania 6
+
+### Wpływ wielkości próby z $n=20$ na $n=50$
+
+Porównując wyniki z zadań 2-4 ($n=20$) z wynikami zadania 6 ($n=50$), obserwujemy:
+
+1. Zwiększona moc testów: Dla tych samych różnic między rozkładami, moc wszystkich testów jest znacznie wyższa przy $n = 50$.
+
+Przykład (rozkład normalny, $\mu_2$=0.4):
+
+n=20: Wilcoxon=0.321, KS=0.281
+
+n=50: Wilcoxon=0.732, KS=0.615
+
+2. Mniejsze różnice są wykrywane: Przy $n=50$ testy wykrywają mniejsze różnice między rozkładami z większą pewnością.
+
+3. Lepsze różnicowanie testów: Przy większych próbach wyraźniej widać specjalizację testów:
+
+- Test Wilcoxona dominuje dla różnic w położeniu (0.989 przy $\mu_2$=0.7)
+
+- Test Ansari-Bradley'a jest najlepszy dla różnic w skali (0.763 przy $\sigma_2$=2.5)
+
+- Test Lepage'a jest najbardziej uniwersalny
+
+- Test KS ma dobrą moc uniwersalną
+
+4. Rozkład Cauchy'ego: Mimo ciężkich ogonów, przy $n=50$ testy osiągają zadowalającą moc dla umiarkowanych różnic parametrów. Test KS wykazuje szczególnie dobrą odporność na ciężkie ogony.
+
+Wniosek główny: Zwiększenie liczebności próby znacząco poprawia moc wszystkich testów, pozwalając na wykrywanie mniejszych różnic między rozkładami i lepsze wykorzystanie specjalizacji poszczególnych testów.
+
+# Podsumowanie i wnioski
+
+## Główne obserwacje
+
+1. Specjalizacja testów potwierdzona:
+
+- Test Wilcoxona jest optymalny dla wykrywania różnic w położeniu
+
+- Test Ansari-Bradley'a jest najbardziej wrażliwy na różnice w skali
+
+- Test Lepage'a skutecznie łączy oba powyższe, osiągając wysoką moc dla różnorodnych alternatyw
+
+- Test Kołmogorowa-Smirnowa ma dobrą moc uniwersalną dla różnych typów różnic
+
+2. Wpływ wielkości próby:
+
+- Zwiększenie wielkości próby z 20 do 50 znacząco podnosi moc wszystkich testów
+
+- Dla większych prób testy wykrywają mniejsze różnice między rozkładami
+
+- Asymptotyczne własności statystyk testowych są lepiej aproksymowane
+
+3. Wpływ typu rozkładu:
+
+- Dla rozkładów z lekkimi ogonami (normalny, logistyczny) wszystkie testy działają bardzo dobrze
+
+- Dla rozkładu Cauchy'ego (ciężkie ogony) potrzebne są większe różnice parametrów
+
+- Test KS wykazuje największą odporność na ciężkie ogony
+
+4. Poprawność metody Monte Carlo:
+
+- Symulacyjne wyznaczanie wartości krytycznych jest poprawne dzięki własnościom distribution-free testów rangowych
+
+- Metoda zapewnia dobrą aproksymację teoretycznych rozkładów
+
+## Moje rekomendacje praktyczne(kiedy używać jakiego testu oraz mały tip na końcu)
+
+- Dla różnic w położeniu: użyj testu Wilcoxona
+
+- Dla różnic w skali: użyj testu Ansari-Bradley'a
+
+- Gdy typ różnicy jest nieznany: użyj testu Lepage'a lub KS
+
+- Dla małych prób: preferuj testy rangowe (są bardziej odporne)
+
+- Dla rozkładów z ciężkimi ogonami: test KS może być najlepszym wyborem
+
+- Zwiększaj liczebność próby gdy to możliwe, bo znacząco poprawia to moc testów

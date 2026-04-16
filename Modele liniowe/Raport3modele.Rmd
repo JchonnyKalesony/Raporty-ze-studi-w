@@ -1,0 +1,1245 @@
+---
+title: "Raport 3 z modeli liniowych"
+author: "Maximilian Rudnik"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output: 
+  pdf_document:
+    toc: TRUE
+    toc_depth: 3
+    number_sections: TRUE
+header-includes:
+   - \usepackage{polski}
+   - \usepackage{amsmath}
+   - \usepackage{amssymb}
+   - \usepackage{booktabs}
+   - \usepackage{caption}
+   - \usepackage{float}
+   - \floatplacement{figure}{htbp}
+   - \usepackage{graphicx}
+   - \captionsetup[figure]{labelfont=bf}
+   - \captionsetup[table]{labelfont=bf}
+   - \usepackage{needspace}
+   - \raggedbottom
+---
+
+\pagenumbering{arabic}
+
+```{r setup, include=FALSE}
+
+knitr::opts_chunk$set(
+  echo = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.pos = "H",
+  out.width = "90%"
+)
+
+library(ggplot2)
+library(dplyr)
+library(kableExtra)
+library(gridExtra)
+library(MASS)
+
+set.seed(123)
+
+```
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+# Wstęp
+
+Niniejszy raport przedstawia analizę danych przy użyciu modeli regresji liniowej. Raport został podzielony na trzy główne części:
+
+1.  Analiza zależności między średnią ocen (GPA) a wynikami testów (IQ) (zadania 1-2) - wykorzystano dane z pliku tabela1_6.txt.
+
+2.  Analiza czasu naprawy kopiarek (zadania 3-4) - wykorzystano dane z pliku ch01pr20.txt.
+
+3.  Analiza stężenia roztworu w czasie (zadania 5-8) - wykorzystano dane z pliku ch03pr15.txt.
+
+Wszystkie wzory teoretyczne, użyte na potrzeby analizy statystycznej, zostały zapisane językiem LaTex.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+# Część I: Analiza wyników uczniów
+
+## Zadanie 1: Zależność GPA od IQ
+
+### Model regresji liniowej
+
+Model regresji liniowej opisujący zależność średniej ocen (GPA) od wyniku testu IQ ma postać:
+
+$$Y_i = \beta_0 + \beta_1 X_i + \varepsilon_i, \quad \varepsilon_i \sim N(0, \sigma^2)$$
+
+gdzie:
+
+-   $Y_i$ to GPA $i$-tego ucznia,
+-   $X_i$ to wynik testu IQ $i$-tego ucznia,
+-   $\beta_0$ to wyraz wolny,
+-   $\beta_1$ to współczynnik nachylenia,
+-   $\varepsilon_i$ to składnik losowy.
+
+### Estymacja parametrów metodą najmniejszych kwadratów
+
+Estymatory parametrów obliczamy za pomocą wzorów:
+
+$$\hat{\beta}_1 = \frac{\sum_{i=1}^{n}(X_i - \bar{X})(Y_i - \bar{Y})}{\sum_{i=1}^{n}(X_i - \bar{X})^2} = \frac{S_{XY}}{S_{XX}}$$
+
+$$\hat{\beta}_0 = \bar{Y} - \hat{\beta}_1 \bar{X}$$
+
+gdzie:
+
+-   $\bar{X} = \frac{1}{n}\sum_{i=1}^{n}X_i$
+-   $\bar{Y} = \frac{1}{n}\sum_{i=1}^{n}Y_i$
+-   $S_{XX} = \sum_{i=1}^{n}(X_i - \bar{X})^2$
+-   $S_{XY} = \sum_{i=1}^{n}(X_i - \bar{X})(Y_i - \bar{Y})$
+
+```{r, results="asis"}
+
+dane <- read.table("tabela1_6.txt", header = FALSE)
+colnames(dane) <- c("ID", "GPA", "IQ", "Gender", "PH")
+
+n <- nrow(dane)
+mean_X <- mean(dane$IQ)
+mean_Y <- mean(dane$GPA)
+S_XX <- sum((dane$IQ - mean_X)^2)
+S_XY <- sum((dane$IQ - mean_X)*(dane$GPA - mean_Y))
+S_YY <- sum((dane$GPA - mean_Y)^2)
+
+b1 <- S_XY / S_XX
+b0 <- mean_Y - b1 * mean_X
+
+y_hat <- b0 + b1 * dane$IQ
+
+SSE <- sum((dane$GPA - y_hat)^2) # Suma kwadratów błędów
+SSR <- sum((y_hat - mean_Y)^2)  # Suma kwadratów regresji
+SST <- sum((dane$GPA - mean_Y)^2)      # Całkowita suma kwadratów = SSy
+
+R2 <- SSR/SST
+
+model_IQ <- lm(GPA ~ IQ, data = dane)
+summary_IQ <- summary(model_IQ)
+coeff_IQ <- summary_IQ$coefficients
+
+results_tab <- data.frame(
+  Parametr = c("$\\beta_0$", "$\\beta_1$", "$R^2$"),
+  Wartość_z_R = c(round(coeff_IQ[1,1], 4), 
+              round(coeff_IQ[2,1], 4),
+              round(summary_IQ$r.squared, 4)),
+  Wartość_ręcznie = c(round(b0, 4),
+              round(b1, 4),
+              round(R2, 4))
+)
+
+cat("\\pagebreak")
+
+kable(results_tab, format = "latex", booktabs = TRUE, caption = "Parametry modelu GPA ~ IQ", align = "c", col.names = c("Parametr", "Wartość\\_z\\_R", "Wartość\\_ręcznie"), escape = FALSE ) %>%
+  kable_styling(latex_options = "hold_position", font_size = 9)
+
+```
+
+Widzimy, że wyniki gotowych funkcji z R pokrywają się z ręcznie obliczonymi wartościami.
+
+Otrzymane równanie regresji:
+
+$$\hat{Y} = `r round(coeff_IQ[1,1], 4)` + `r round(coeff_IQ[2,1], 4)` \cdot X$$
+
+Współczynnik determinacji $R^2 = `r round(summary_IQ$r.squared, 4)`$ oznacza, że około`r round(summary_IQ$r.squared*100, 1)`% wariancji GPA jest wyjaśniane przez zmienność IQ. Nie jest to zadowalający wynik.
+
+### Test istotności współczynnika $\beta_1$
+
+Testujemy hipotezy:
+
+$$H_0: \beta_1 = 0 \quad \text{vs} \quad H_1: \beta_1 \neq 0$$
+
+Statystyka testowa $F$ ma postać:
+
+$$F = \frac{\text{MSR}}{\text{MSE}} = \frac{\text{SSR}/1}{\text{SSE}/(n-2)}$$
+
+$p$-wartość dla testu $F$ (jednostronny, prawostronny):
+
+$$p = P(F > F_{\text{obs}} \mid H_0) = 1 - F_F(F_{\text{obs}}; 1, n-2)$$
+
+gdzie:
+
+-   $F_{\text{obs}}$ to zaobserwowana wartość statystyki testowej
+
+-   $F_F(\cdot; 1, n-2)$ to dystrybuanta rozkładu $F$ z $(1, n-2)$ stopniami swobody
+
+```{r}
+
+anova_IQ <- anova(model_IQ)
+F_stat <- anova_IQ$"Mean Sq"[1] / anova_IQ$"Mean Sq"[2]
+p_value <- anova_IQ$"Pr(>F)"[1]
+
+MSR <- SSR/1
+MSE <- SSE/(n-2)
+
+F_stat_reczne <- MSR/MSE
+p_value_reczne <- pf(F_stat_reczne, df1 = 1, df2 = n-2, lower.tail = FALSE)
+
+test_results <- data.frame(
+  Statystyka = round(F_stat, 4),
+  Stat_recznie = round(F_stat_reczne, 4),
+  df1 = 1,
+  df2 = nrow(dane)-2,
+  p_value = format.pval(p_value, digits = 4),
+  p_value_reczne = format.pval(p_value_reczne, digits = 4)
+)
+
+kable(test_results, caption = "Test F dla modelu GPA ~ IQ",
+      col.names = c("F", "F_ręcznie", "df1", "df2", "p-wartość", "p-wartość_ręcznie")) %>%
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+Ponownie widzimy, że wyniki gotowych funkcji z R pokrywają się z ręcznie obliczonymi wartościami.
+
+Ponieważ $p < 0.001$, odrzucamy hipotezę zerową. Współczynnik $\beta_1$ jest istotnie różny od zera na poziomie istotności $\alpha = 0.05$.
+
+### Predykcja dla konkretnych wartości IQ
+
+Dla nowej obserwacji $x_0$ 90% przedział predykcyjny obliczamy ze wzoru:
+
+$$\hat{y}_0 \pm t_{0.95, n-2} \cdot \hat{\sigma} \cdot \sqrt{1 + \frac{1}{n} + \frac{(x_0 - \bar{x})^2}{S_{xx}}}$$
+
+gdzie:
+
+-   $\hat{\sigma} = \sqrt{MSE} = \sqrt{SSE/(n-2)}$ - błąd standardowy reszt
+
+-   $t_{0.95, n-2}$ - kwantyl rozkładu t-Studenta
+
+-   $S_{xx} = \sum_{i=1}^n (x_i - \bar{x})^2$
+
+```{r}
+
+# new_data <- data.frame(IQ = c(75, 100, 140))
+# predictions <- predict(model_IQ, newdata = new_data, 
+#                        interval = "prediction", level = 0.90)
+# 
+# pred_table <- data.frame(
+#   IQ = new_data$IQ,
+#   Przewidywane_GPA = round(predictions[, "fit"], 3),
+#   Dolna_granica = round(predictions[, "lwr"], 3),
+#   Górna_granica = round(predictions[, "upr"], 3)
+# ) 
+# tak by wygladalo jakbym bral dane z funkcji z R
+
+x_p <- c(75, 100, 140)
+sigma_estymator <- sqrt(MSE)  # błąd standardowy reszt
+t_quant <- qt(0.95, df = n-2)  # kwantyl rozkładu t
+# P(-t₀.₉₅ < T < t₀.₉₅) = 0.9,  5% lewy ogon + 5% prawy ogon = 10% poza przedziałem
+
+
+# Funkcja do predykcji
+predict_manual <- function(x_p){
+  y_pred <- b0 + b1 * x_p
+  se_pred <- sigma_estymator * sqrt(1 + 1/n + (x_p - mean_X)^2 / S_XX)
+  margin <- t_quant * se_pred
+  lower <- y_pred - margin
+  upper <- y_pred + margin
+  return(c(pred = y_pred, lwr = lower, upr = upper))
+}
+
+# Predykcje
+pred_results <- t(sapply(x_p, predict_manual)) # stsuje funkcje predict manual do kazdej wartosci z wektora x_p no i transpozycja
+# zeby wiersze to byly x_p a kolumny pred, lwr, upr
+rownames(pred_results) <- x_p
+
+pred_points <- data.frame(
+  IQ = x_p,
+  Przewidywane_GPA = round(pred_results[, "pred"], 3),
+  Dolna_granica = round(pred_results[, "lwr"], 3),
+  Górna_granica = round(pred_results[, "upr"], 3)
+)
+
+kable(pred_points, format = "latex", booktabs = TRUE,
+      caption = "90\\% przedziały predykcyjne - obliczenia ręczne",
+      col.names = c("$IQ$", "$\\hat{y}$", "Dolna granica", "Górna granica"),
+      align = "c",
+      escape = FALSE) %>%
+  kable_styling(latex_options = "hold_position", font_size = 9)
+
+```
+
+### Wizualizacja z przedziałami predykcyjnymi
+
+```{r, fig.height=5}
+
+all_pred_reczne <- t(sapply(dane$IQ, predict_manual))
+
+dane$pred_lwr <- all_pred_reczne[, "lwr"]
+dane$pred_upr <- all_pred_reczne[, "upr"]
+
+# Liczba obserwacji poza przedziałami
+outside <- sum(dane$GPA < dane$pred_lwr | dane$GPA > dane$pred_upr)
+
+points_special <- data.frame(
+  IQ = x_p,
+  GPA = pred_results[, "pred"]
+)
+
+ggplot(data = dane, aes(x = IQ, y = GPA)) +
+  geom_ribbon(aes(ymin = pred_lwr, ymax = pred_upr), 
+              fill = "orange", alpha = 0.2) +
+  geom_point(color = "blue", size = 2, alpha = 0.8) +
+  geom_line(aes(y = y_hat), color = "red", linewidth = 1) +
+  # Dodaje punkty dla 75, 100, 140 (czerwone, większe)
+  geom_point(data = points_special, 
+             aes(x = IQ, y = GPA),
+             color = "darkred", size = 4, shape = 17) +
+  geom_label(data = points_special,
+             aes(x = IQ, y = GPA, 
+                 label = paste0("(", IQ, ", ", round(GPA, 2), ")")),
+             hjust = -0.1, vjust = -0.5, size = 3.5,
+             fill = "lightyellow", alpha = 0.8) +
+  labs(title = "Regresja GPA ~ IQ z 90% przedziałami predykcyjnymi",
+       subtitle = paste("Obliczenia ręczne | Czerwone trójkąty: IQ = 75, 100, 140"),
+       x = "IQ", y = "GPA") +
+  theme_minimal() + 
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"),
+        plot.subtitle = element_text(hjust = 0.5, size = 10, color = "gray40"))
+
+```
+
+Z `r nrow(dane)` obserwacji, `r outside` (`r round(outside/nrow(dane)*100, 1)`%) znajduje się poza 90% przedziałami predykcyjnymi, co jest zgodne z oczekiwaniami teoretycznymi.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+## Zadanie 2: Zależność GPA od PH oraz porównanie modeli
+
+### Model GPA \~ PH
+
+Tworzymy analogiczny model dla zmiennej PH (wynik testu psychologicznego):
+
+$$Y_i = \beta_0 + \beta_1 X_i + \varepsilon_i$$
+
+```{r}
+
+model_PH <- lm(GPA ~ PH, data = dane)
+summary_PH <- summary(model_PH)
+coeff_PH <- summary_PH$coefficients
+
+# USUWAM stare kolumny przed dodaniem nowych bo bedzie harmider(troche glupi sposob)
+dane_clean <- dane[, c("ID", "GPA", "IQ", "Gender", "PH")]
+
+results_PH <- data.frame(
+  Parametr = c("$\\beta_0$", "$\\beta_1$", "$R^2$"),
+  Wartość = c(round(coeff_PH[1,1], 4), 
+              round(coeff_PH[2,1], 4),
+              round(summary_PH$r.squared, 4))
+)
+
+kable(results_PH, format = "latex", booktabs = TRUE, caption = "Parametry modelu GPA ~ PH", align = "c",
+      escape = FALSE) %>%
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+Równanie regresji:
+
+$$\hat{Y} = `r round(coeff_PH[1,1], 4)` + `r round(coeff_PH[2,1], 4)` \cdot X$$
+
+### Test istotności dla modelu GPA \~ PH
+
+```{r}
+
+anova_PH <- anova(model_PH)
+F_stat_PH <- anova_PH$"Mean Sq"[1] / anova_PH$"Mean Sq"[2]
+p_value_PH <- anova_PH$"Pr(>F)"[1]
+
+test_results_PH <- data.frame(
+  Statystyka = round(F_stat_PH, 4),
+  df1 = 1,
+  df2 = nrow(dane)-2,
+  p_value = format.pval(p_value_PH, digits=4)
+)
+
+kable(test_results_PH, caption = "Test F dla modelu GPA ~ PH",
+      col.names = c("F", "df1", "df2", "p-wartość")) %>%
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+### Predykcje dla PH
+
+```{r}
+
+new_data_PH <- data.frame(PH = c(25, 55, 85))
+predictions_PH <- predict(model_PH, newdata = new_data_PH, 
+                          interval = "prediction", level = 0.90)
+
+pred_table_PH <- data.frame(
+  PH = new_data_PH$PH,
+  Przewidywane_GPA = round(predictions_PH[, "fit"], 3),
+  Dolna_granica = round(predictions_PH[, "lwr"], 3),
+  Górna_granica = round(predictions_PH[, "upr"], 3)
+)
+
+kable(pred_table_PH, format = "latex", booktabs = TRUE, align = "c",
+      caption = "90\\% przedziały predykcyjne dla wybranych wartości PH",
+      col.names = c("PH", "$\\hat{y}$", "Dolna granica", "Górna granica"),
+      escape = FALSE) %>%
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+### Wizualizacja modelu GPA \~ PH
+
+```{r, fig.height=5}
+
+pred_all_PH <- predict(model_PH, interval = "prediction", level = 0.90)
+dane_pred_PH <- cbind(dane_clean, pred_all_PH)
+outside_PH <- sum(dane_pred_PH$GPA < dane_pred_PH$lwr | dane_pred_PH$GPA > dane_pred_PH$upr)
+
+ggplot(dane_pred_PH, aes(x = PH, y = GPA)) +
+  geom_ribbon(aes(ymin = lwr, ymax = upr), fill = "lightgreen", alpha = 0.5) +
+  geom_point(color = "darkgreen", alpha = 0.7, size = 2) +
+  geom_smooth(method = "lm", se = FALSE, color = "red", linewidth = 1) +
+  labs(title = "Regresja GPA ~ PH z 90% przedziałami predykcyjnymi",
+       x = "PH (wynik testu psychologicznego)", y = "GPA") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+```
+
+Z `r nrow(dane)` obserwacji, `r outside_PH` (`r round(outside_PH/nrow(dane)*100, 1)`%) znajduje się poza 90% przedziałami predykcyjnymi.
+
+### Porównanie modeli
+
+```{r}
+
+comparison <- data.frame(
+  "Model" = c("GPA ~ IQ", "GPA ~ PH"),
+  "$R^2$" = c(round(summary_IQ$r.squared, 4), 
+              round(summary_PH$r.squared, 4)),
+  "$\\hat{\\sigma}$" = c(round(summary_IQ$sigma, 4), 
+                         round(summary_PH$sigma, 4)),
+  "F-statystyka" = c(round(F_stat, 4), round(F_stat_PH, 4)),
+  "p-wartość" = c(format.pval(p_value, digits = 4),
+                  format.pval(p_value_PH, digits = 4))
+)
+
+kable(comparison, format = "latex", booktabs = TRUE, caption = "Porównanie modeli regresji",
+      escape = FALSE, align = "c", col.names = c("Model", "$R^2$", "$\\hat{\\sigma}$", "F-statystyka", "p-wartość")) %>%
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+**Wnioski:** Model GPA \~ IQ ma wyższy $R^2$ (`r round(summary_IQ$r.squared, 4)` vs `r round(summary_PH$r.squared, 4)`), co oznacza, że IQ lepiej wyjaśnia zmienność GPA niż PH. Również błąd standardowy $\hat{\sigma}$ jest mniejszy dla modelu z IQ. Zatem **IQ jest lepszym predyktorem GPA** niż PH.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+# Część II: Analiza czasu naprawy kopiarek
+
+## Zadanie 3: Analiza residuów modelu
+
+Rozważamy model:
+
+$$Y_i = \beta_0 + \beta_1 X_i + \varepsilon_i$$
+
+gdzie $Y_i$ to czas naprawy, a $X_i$ to liczba kopiarek.
+
+```{r}
+
+dane_kopiarki <- read.table("ch01pr20.txt", header = FALSE)
+colnames(dane_kopiarki) <- c("czas", "liczba_kopiarek")
+model_kopiarki <- lm(czas ~ liczba_kopiarek, data = dane_kopiarki)
+residua <- residuals(model_kopiarki)
+
+```
+
+### a) Suma residuów
+
+Z własności metody najmniejszych kwadratów wiemy, że:
+
+$$\sum_{i=1}^{n} \hat{\varepsilon}_i = 0$$
+
+Suma residuów: `r round(sum(residua), 10)` (praktycznie zero, z dokładnością do błędów numerycznych).
+
+### b) Wykres residuów względem zmiennej objaśniającej
+
+```{r, fig.height=4}
+
+ggplot(data = dane_kopiarki, aes(x = liczba_kopiarek, y = residua)) +
+  geom_point(size = 3, color = "darkred", alpha = 0.7) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "blue", linewidth = 1) +
+  labs(title = "Residua względem liczby kopiarek",
+       x = "Liczba kopiarek", 
+       y = expression(hat(epsilon))) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+```
+
+**Wnioski:** Residua są losowo rozproszone wokół zera, bez wyraźnego wzorca. Nie widać heteroskedastyczności ani nieliniowej zależności.
+
+### c) Wykres residuów względem kolejności obserwacji
+
+```{r, fig.height=4}
+
+ggplot(data = data.frame(index = 1:length(residua), residua = residua), 
+       aes(x = index, y = residua)) +
+  geom_point(size = 3, color = "darkgreen", alpha = 0.7) +
+  geom_line(alpha = 0.3, color = "darkgreen") +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "blue", linewidth = 1) +
+  labs(title = "Residua względem kolejności obserwacji",
+       x = "Kolejność obserwacji", 
+       y = expression(hat(epsilon))) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+```
+
+**Wnioski:** Brak autokorelacji - residua nie wykazują trendu w zależności od kolejności obserwacji.
+
+### d) Rozkład residuów - histogram i wykres Q-Q
+
+```{r, fig.height=7}
+
+p_hist <- ggplot(data = data.frame(residua = residua), aes(x = residua)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 8, 
+                 fill = "steelblue", color = "black", alpha = 0.7) +
+  geom_density(stat = "function", fun = dnorm, args = list(0, sd(residua)), color = "red", linewidth = 1.5, linetype = "solid") +
+  labs(title = "Histogram residuów z krzywą gęstości",
+       x = expression(hat(epsilon)), y = "Gęstość") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+p_qq <- ggplot(data = data.frame(residua = residua), aes(sample = residua)) +
+  stat_qq(size = 2.5, color = "darkblue") +
+  stat_qq_line(color = "red", linewidth = 1) +
+  labs(title = "Wykres kwantyl-kwantyl",
+       x = "Kwantyle teoretyczne N(0,1)", 
+       y = "Kwantyle empiryczne") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+grid.arrange(p_hist, p_qq, ncol = 1)
+
+```
+
+**Wnioski:**
+
+Wykres Q-Q pokazuje, że Większość punktów leży wzdłuż linii referencyjnej, co świadczy o dobrym dopasowaniu w centralnej części rozkładu. Lekkie odchylenia obserwowane na ogonach są typowe dla rzeczywistych danych i nie stanowią poważnego naruszenia założeń normalności.
+
+Histogram potwierdza tę obserwację, widzimy ksztaut histogramu zbliżony do linii wyznaczającej gęstość rozkładu normalnego standardowego.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+## Zadanie 4: Modyfikacja danych i analiza
+
+Dodajemy obserwację (1000, 2) do zbioru danych.
+
+```{r}
+
+dane_kopiarki_mod <- rbind(dane_kopiarki, data.frame(czas = 1000, liczba_kopiarek = 2))
+model_kopiarki_mod <- lm(czas ~ liczba_kopiarek, data = dane_kopiarki_mod)
+
+```
+
+### a) Porównanie modeli
+
+```{r}
+
+summary_orig <- summary(model_kopiarki)
+summary_mod <- summary(model_kopiarki_mod)
+
+porownanie_modele <- data.frame(
+  Model = c("Oryginalne dane", "Z obserwacją (1000, 2)"),
+  "$\\beta_0$" = c(round(coef(model_kopiarki)[1], 4), 
+                   round(coef(model_kopiarki_mod)[1], 4)),
+  "$\\beta_1$" = c(round(coef(model_kopiarki)[2], 4), 
+                   round(coef(model_kopiarki_mod)[2], 4)),
+  "$R^2$" = c(round(summary_orig$r.squared, 4), 
+              round(summary_mod$r.squared, 4)),
+  "$\\hat{\\sigma}$" = c(round(summary_orig$sigma, 4), 
+                         round(summary_mod$sigma, 4)),
+  "t-statystyka" = c(round(summary_orig$coefficients[2,3], 4),
+                     round(summary_mod$coefficients[2,3], 4)),
+  "p-wartość" = c(format.pval(summary_orig$coefficients[2,4], digits = 4),
+                  format.pval(summary_mod$coefficients[2,4], digits = 4))
+)
+
+kable(porownanie_modele, format = "latex", booktabs = TRUE, caption = "Porównanie modeli z i bez obserwacji odstającej",
+      escape = FALSE, align = "c", col.names = c("Model", "$\\beta_0$", "$\\beta_1$", "$R^2$", "$\\hat{\\sigma}$",
+                                                 "t-statystyka", "p-wartość")) %>% 
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+**Krótkie omówienie różnic:**
+
+-   $R^2$ dramatycznie spadł z `r round(summary_orig$r.squared, 4)` do `r round(summary_mod$r.squared, 4)`
+
+-   Błąd standardowy $\hat{\sigma}$ znacznie wzrósł
+
+-   Współczynniki regresji $\beta_0$ i $\beta_1$ uległy zmianie
+
+-   Statystyka t-Studenta dla nachylenia spadła, co wskazuje na osłabienie istotności związku
+
+-   p-wartość jest bardzo interesująca, ponieważ w oryginalnym modelu p-wartość jest mała (`r format.pval(summary_orig$coefficients[2, 4], digits = 4)`) powiedzielibyśmy, że mamy statystyczne powody, żeby twierdzić, iż jest zależność między liczbą kopiarek a czasem ich pracy lecz dla modelu z dodaną obserwacją odstającą p-wartość jest duża (`r format.pval(summary_mod$coefficients[2, 4])`), więc odrzucilibyśmy tezę, że czas pracy kopiarek zależy od ich liczby.
+
+**Wniosek:**
+
+Pojedyncza, ekstremalna obserwacja odstająca (1000, 2) jest na tyle wpływowa, że formalnie "unieważnia" istotność statystyczną, mimo że w rzeczywistości zależność istnieje (co pokazuje model oryginalny). To doskonale ilustruje wrażliwość regresji liniowej na obserwacje odstające.
+
+```{r, echo=FALSE, results='asis'}
+cat("\\vspace*{-\\baselineskip}") # jezeli ufac internetowi to to zalatwia to ze pusta strona sie juz nie pojawia przed tym poteznym   # wykresem
+cat("\\enlargethispage{\\baselineskip}")
+```
+
+### b) Porównanie punktu (b), (c) i (d) z zadania 3
+
+```{r, fig.height=7.5, out.width="85%", fig.pos="!hb"}
+
+residua_mod <- residuals(model_kopiarki_mod)
+
+p1_mod <- ggplot(data = dane_kopiarki_mod, aes(x = liczba_kopiarek, y = residua_mod)) +
+  geom_point(size = 3, color = "darkred", alpha = 0.7) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "blue") +
+  labs(title = "Residua vs liczba kopiarek (z obserwacją odstającą)",
+       x = "Liczba kopiarek", y = expression(hat(epsilon))) +
+  theme_minimal() + theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+p2_mod <- ggplot(data = data.frame(index = 1:length(residua_mod), residua = residua_mod), 
+                 aes(x = index, y = residua)) +
+  geom_point(size = 3, color = "darkgreen", alpha = 0.7) +
+  geom_line(alpha = 0.3) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "blue") +
+  labs(title = "Residua vs kolejność (z obserwacją odstającą)",
+       x = "Kolejność", y = expression(hat(epsilon))) +
+  theme_minimal() + theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+p3_hist_mod <- ggplot(data = data.frame(residua = residua_mod), aes(x = residua)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 8, 
+                 fill = "steelblue", color = "black", alpha = 0.7) +
+  stat_function(fun = dnorm, 
+                args = list(mean = mean(residua_mod), sd = sd(residua_mod)),
+                color = "red", linewidth = 1.5) +
+  labs(title = "(d) Histogram residuów (z obserwacją odstającą)",
+       x = expression(hat(epsilon)), y = "Gęstość") +
+  theme_minimal() + theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+p3_qq_mod <- ggplot(data = data.frame(residua = residua_mod), aes(sample = residua)) +
+  stat_qq(size = 2.5, color = "darkblue") +
+  stat_qq_line(color = "red", linewidth = 1) +
+  labs(title = "Q-Q plot (z obserwacją odstającą)",
+       x = "Kwantyle teoretyczne", y = "Kwantyle empiryczne") +
+  theme_minimal() + theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+grid.arrange(p1_mod, p2_mod, p3_hist_mod, p3_qq_mod, ncol = 1)
+
+```
+
+**Wnioski:** Obserwacja (1000, 2) jest wyraźnie widoczna jako punkt odstający we wszystkich wykresach. Wykres Q-Q pokazuje odstępstwo od normalności spowodowane tą obserwacją, a histogram psuje się jeżeli chodzi o skalę i jest nieczytelny, przez ogromnie oddaloną obserwację.
+
+### c) Powtórzenie analizy z kroków a) i b) dla (1000, 6)
+
+```{r}
+
+dane_kopiarki_mod2 <- rbind(dane_kopiarki, data.frame(czas = 1000, liczba_kopiarek = 6))
+model_kopiarki_mod2 <- lm(czas ~ liczba_kopiarek, data = dane_kopiarki_mod2)
+summary_mod2 <- summary(model_kopiarki_mod2)
+
+```
+
+```{r}
+
+porownanie_3modele <- data.frame(
+  Model = c("Oryginalne", "(1000, 2)", "(1000, 6)"),
+  "$\\beta_0$" = c(round(coef(model_kopiarki)[1], 4), 
+                   round(coef(model_kopiarki_mod)[1], 4),
+                   round(coef(model_kopiarki_mod2)[1], 4)),
+  "$\\beta_1$" = c(round(coef(model_kopiarki)[2], 4), 
+                   round(coef(model_kopiarki_mod)[2], 4),
+                   round(coef(model_kopiarki_mod2)[2], 4)),
+  "$R^2$" = c(round(summary_orig$r.squared, 4), 
+              round(summary_mod$r.squared, 4),
+              round(summary_mod2$r.squared, 4))
+)
+
+kable(porownanie_3modele, format = "latex", booktabs = TRUE, caption = "Porównanie trzech modeli",
+      escape = FALSE, align = "c", col.names = c("Model", "$\\beta_0$", "$\\beta_1$", "$R^2$")) %>%
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+```{r, fig.height=8, fig.pos="H", out.width="90%"}
+
+residua_mod2 <- residuals(model_kopiarki_mod2)
+
+p1_mod2 <- ggplot(data = dane_kopiarki_mod2, aes(x = liczba_kopiarek, y = residua_mod2)) +
+  geom_point(size = 3, color = "purple", alpha = 0.7) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "blue") +
+  labs(title = "Residua vs liczba kopiarek (1000, 6)",
+       x = "Liczba kopiarek", y = expression(hat(epsilon))) +
+  theme_minimal() + theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+p2_mod2 <- ggplot(data = data.frame(index = 1:length(residua_mod2), residua = residua_mod2), 
+                  aes(x = index, y = residua)) +
+  geom_point(size = 3, color = "orange", alpha = 0.7) +
+  geom_line(alpha = 0.3) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "blue") +
+  labs(title = "Residua vs kolejność (1000, 6)",
+       x = "Kolejność", y = expression(hat(epsilon))) +
+  theme_minimal() + theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+p3_hist_mod2 <- ggplot(data = data.frame(residua = residua_mod2), aes(x = residua)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 8, 
+                 fill = "lightcoral", color = "black", alpha = 0.7) +
+  stat_function(fun = dnorm, 
+                args = list(mean = mean(residua_mod2), sd = sd(residua_mod2)),
+                color = "darkred", linewidth = 1.5) +
+  labs(title = "(d) Histogram residuów (1000, 6)",
+       x = expression(hat(epsilon)), y = "Gęstość") +
+  theme_minimal() + theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+p3_qq_mod2 <- ggplot(data = data.frame(residua = residua_mod2), aes(sample = residua)) +
+  stat_qq(size = 2.5, color = "darkblue") +
+  stat_qq_line(color = "red", linewidth = 1) +
+  labs(title = "Q-Q plot (1000, 6)",
+       x = "Kwantyle teoretyczne", y = "Kwantyle empiryczne") +
+  theme_minimal() + theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+grid.arrange(p1_mod2, p2_mod2, p3_hist_mod, p3_qq_mod2, ncol = 1)
+
+```
+
+**Porównanie wyników:** Obserwacja (1000, 6) ma inny wpływ niż (1000, 2). Położona bliżej linii regresji, mniej zaburza współczynnik $R^2$, ale nadal jest widoczna jako punkt odstający i ma wpływ na każdy wykres podonie jak obserwacja (1000, 2)
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+# Część III: Analiza stężenia roztworu
+
+## Zadanie 5: Model liniowy stężenie \~ czas
+
+### Estymacja parametrów
+
+Model:
+
+$$Y_i = \beta_0 + \beta_1 X_i + \varepsilon_i$$
+
+gdzie $Y_i$ to stężenie, $X_i$ to czas.
+
+```{r}
+
+dane_stezenie <- read.table("ch03pr15.txt", header = FALSE)
+colnames(dane_stezenie) <- c("stezenie", "czas")
+model_stezenie <- lm(stezenie ~ czas, data = dane_stezenie)
+summary_stezenie <- summary(model_stezenie)
+
+```
+
+```{r}
+
+params_stezenie <- data.frame(
+  Parametr = c("$\\beta_0$", "$\\beta_1$", "$R^2$"),
+  Wartość = c(round(summary_stezenie$coefficients[1, 1], 4),
+              round(summary_stezenie$coefficients[2, 1], 4),
+              round(summary_stezenie$r.squared, 4))
+)
+
+kable(params_stezenie, format = "latex", booktabs = TRUE, caption = "Parametry modelu liniowego stężenie ~ czas",
+      escape = FALSE , align = "c") %>%
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+Równanie regresji:
+
+$$\hat{Y} = `r round(coef(model_stezenie)[1], 4)` + `r round(coef(model_stezenie)[2], 4)` \cdot X$$
+
+### Wykres z 95% przedziałami predykcyjnymi
+
+```{r, fig.height=5}
+
+pred_stezenie <- predict(model_stezenie, interval = "prediction", level = 0.95)
+dane_stezenie_pred <- cbind(dane_stezenie, pred_stezenie)
+
+ggplot(dane_stezenie_pred, aes(x = czas, y = stezenie)) +
+  geom_ribbon(aes(ymin = lwr, ymax = upr), fill = "lightcoral", alpha = 0.4) +
+  geom_point(size = 2.5, color = "darkred", alpha = 0.7) +
+  geom_line(aes(y = fit), color = "blue", linewidth = 1) +
+  labs(title = "Model liniowy: stężenie ~ czas z 95% przedziałami predykcyjnymi",
+       x = "Czas", y = "Stężenie") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+```
+
+### Test istotności dla $\beta_1$
+
+Testujemy:
+
+$$H_0: \beta_1 = 0 \quad \text{vs} \quad H_1: \beta_1 \neq 0$$
+
+```{r}
+
+test_stezenie <- data.frame(
+  Statystyka = c("t-Studenta", "p-wartość"),
+  Wartość = c(round(summary_stezenie$coefficients[2,3], 4),
+              format.pval(summary_stezenie$coefficients[2,4], digits=4))
+)
+
+kable(test_stezenie, format = "latex", caption = "Test istotności dla współczynnika nachylenia",
+      align = "c", booktabs = TRUE) %>%
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+**Wniosek:** Współczynnik $\beta_1$ jest istotnie różny od zera ($p < 0.05$), co oznacza, że stężenie zależy od czasu.
+
+### Współczynnik korelacji
+
+**Współczynnik korelacji liniowej Pearsona** - mówi o sile i kierunku związku liniowego
+
+\begin{equation}
+r = \frac{\sum_{i=1}^{n}(x_i - \bar{x})(y_i - \bar{y})}{\sqrt{\sum_{i=1}^{n}(x_i - \bar{x})^2 \sum_{i=1}^{n}(y_i - \bar{y})^2}}
+\end{equation}
+
+Współczynnik korelacji między stężeniem a czasem:
+
+```{r}
+
+cor_stezenie <- cor(dane_stezenie$stezenie, dane_stezenie$czas)
+
+```
+
+$r = `r round(cor_stezenie, 4)`$
+
+Współczynnik korelacji jest ujemny i wysoki co do absolutnej wartości, co wskazuje na silną ujemną zależność liniową.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+## Zadanie 6: Transformacja Box-Cox
+
+Stosujemy transformację Box-Cox do znalezienia optymalnej transformacji zmiennej zależnej.
+
+Transformacja Box-Cox:
+
+$$
+Y^{(\lambda)} = 
+\begin{cases} 
+\dfrac{Y^\lambda - 1}{\lambda} & \text{if } \lambda \neq 0 \\ 
+\log(Y) & \text{if } \lambda = 0
+\end{cases}
+$$
+
+```{r, fig.height=5}
+
+bc <- boxcox(stezenie ~ czas, data = dane_stezenie, lambda = seq(-2, 2, by = 0.1))
+
+```
+
+Widzimy na wykresie gdzie znajduje się optymalne lambda dla naszej transformacji. Jest ono bardzo blisko zera.
+
+```{r}
+
+lambda_opt <- bc$x[which.max(bc$y)]
+
+```
+
+**Optymalne** $\lambda$: `r round(lambda_opt, 4)`
+
+Ponieważ optymalne $\lambda \approx 0$, sugeruje to transformację logarytmiczną:
+
+$$Y' = \log(Y)$$
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+## Zadanie 7: Model z transformacją logarytmiczną
+
+### a) Utworzenie nowej zmiennej $\tilde{Y} = \log(Y)$
+
+```{r}
+
+dane_stezenie$log_stezenie <- log(dane_stezenie$stezenie)
+
+```
+
+### b) Model $\tilde{Y} \sim$ czas
+
+```{r}
+
+model_log <- lm(log_stezenie ~ czas, data = dane_stezenie)
+summary_log <- summary(model_log)
+
+```
+
+```{r}
+
+params_log <- data.frame(
+  Parametr = c("$\\beta_0$", "$\\beta_1$", "$R^2$"),
+  Wartość = c(round(summary_log$coefficients[1, 1], 4),
+              round(summary_log$coefficients[2, 1], 4),
+              round(summary_log$r.squared, 4))
+)
+
+kable(params_log, format = "latex", caption = "Parametry modelu z transformacją logarytmiczną",
+      escape = FALSE, align = "c", booktabs = TRUE) %>%
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+**Równanie regresji:**
+
+$$\log(\hat{Y}) = `r round(coef(model_log)[1], 4)` + `r round(coef(model_log)[2], 6)` \cdot X$$
+
+**Wnioski:**
+
+-   $R^2$ wzrósł z `r round(summary_stezenie$r.squared, 4)` do `r round(summary_log$r.squared, 4)`
+
+-   Model z transformacją logarytmiczną lepiej dopasowuje się do danych
+
+### c) Wykres z 95% przedziałami predykcyjnymi
+
+```{r, fig.height=5}
+
+pred_log <- predict(model_log, interval = "prediction", level = 0.95)
+dane_log_pred <- cbind(dane_stezenie, pred_log)
+
+ggplot(dane_log_pred, aes(x = czas, y = log_stezenie)) +
+  geom_ribbon(aes(ymin = lwr, ymax = upr), fill = "lightblue", alpha = 0.4) +
+  geom_point(size = 2.5, color = "darkblue", alpha = 0.7) +
+  geom_line(aes(y = fit), color = "red", linewidth = 1) +
+  labs(title = "Model log(stężenie) ~ czas z 95% przedziałami predykcyjnymi",
+       x = "Czas", y = expression(log(Stężenie))) +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+```
+
+### Dodatkowa wizualizacja: Model na oryginalnej skali (transformacja wsteczna)
+
+```{r, fig.height=5}
+
+dane_log_pred$fit_orig <- exp(dane_log_pred$fit)
+dane_log_pred$lwr_orig <- exp(dane_log_pred$lwr)
+dane_log_pred$upr_orig <- exp(dane_log_pred$upr) # odrwacamy logarytmowanie
+
+ggplot(dane_log_pred, aes(x = czas, y = stezenie)) +
+  geom_ribbon(aes(ymin = lwr_orig, ymax = upr_orig), fill = "lightgreen", alpha = 0.4) +
+  geom_point(size = 2.5, color = "darkgreen", alpha = 0.7) +
+  geom_line(aes(y = fit_orig), color = "purple", linewidth = 1) +
+  labs(title = "Model na oryginalnej skali stężenia",
+       x = "Czas", y = "Stężenie") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"))
+
+```
+
+**Wnioski:**
+
+-   Pokazuje realistyczny spadek stężenia: szybki na początku, wolniejszy później
+
+-   Przedziały predykcyjne są nierównej szerokości(odzwierciedla heteroskedastyczność: większa niepewność przy wyższych stężeniach)
+
+### d) Współczynnik korelacji
+
+```{r}
+
+cor_log <- cor(dane_stezenie$log_stezenie, dane_stezenie$czas)
+
+```
+
+Korelacja między $\log(Y)$ i czasem: $r = `r round(cor_log, 4)`$
+
+Korelacja między $Y$ i czasem (z zadania 5): $r = `r round(cor_stezenie, 4)`$
+
+**Porównanie:**
+
+Model z logarytmem ma wyższą korelację (bliższą -1), co potwierdza lepsze dopasowanie liniowe po transformacji.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+## Zadanie 8: Model z transformacją $\tilde{X} = time^{-0.5}$
+
+### Utworzenie zmiennej transformowanej
+
+```{r}
+
+dane_stezenie$czas_inv_sqrt <- dane_stezenie$czas^(-0.5)
+
+```
+
+### Model regresji
+
+```{r}
+
+model_inv_sqrt <- lm(stezenie ~ czas_inv_sqrt, data = dane_stezenie)
+summary_inv_sqrt <- summary(model_inv_sqrt)
+
+```
+
+```{r}
+
+params_inv_sqrt <- data.frame(
+  Parametr = c("$\\beta_0$", "$\\beta_1$", "$R^2$"),
+  Wartość = c(round(summary_inv_sqrt$coefficients[1, 1], 4),
+              round(summary_inv_sqrt$coefficients[2, 1], 4),
+              round(summary_inv_sqrt$r.squared, 4))
+)
+
+kable(params_inv_sqrt, format = "latex", booktabs = TRUE, caption = "Parametry modelu z transformacją $\\tilde{X} = X^{-0.5}$",
+      escape = FALSE, align = "c") %>%
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+**Równanie regresji:**
+
+$$\hat{Y} = `r round(coef(model_inv_sqrt)[1], 4)` + `r round(coef(model_inv_sqrt)[2], 4)` \cdot X^{-0.5}$$
+
+### Porównanie modeli
+
+```{r}
+
+porownanie_finalne <- data.frame(
+  Model = c("$Y \\sim X$", 
+            "$\\log(Y) \\sim X$", 
+            "$Y \\sim X^{-0.5}$"),
+  "$R^2$" = c(round(summary_stezenie$r.squared, 4),
+              round(summary_log$r.squared, 4),
+              round(summary_inv_sqrt$r.squared, 4)),
+  "$\\hat{\\sigma}$" = c(round(summary_stezenie$sigma, 4),
+                         round(summary_log$sigma, 4),
+                         round(summary_inv_sqrt$sigma, 4))
+)
+
+kable(porownanie_finalne, format = "latex", booktabs = TRUE, caption = "Porównanie wszystkich modeli dla stężenia",
+      escape = FALSE, align = "c", col.names = c("Model", "$R^2$", "$\\hat{\\sigma}$")) %>%
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+**Wnioski:**
+
+1.  Model logarytmiczny okazał się najlepszy:
+
+-   $R^2 = `r round(summary_log$r.squared, 4)`$ wyjaśnia 99.3% wariancji(prawie idealnie)
+
+-   $\hat{\sigma} = `r round(summary_log$sigma, 4)`$ najmniejszy błąd standardowy
+
+2.  Model z transformacją $X^{-0.5}$ jest bardzo dobry, ale nie najlepszy:
+
+-   $R^2 = `r round(summary_inv_sqrt$r.squared, 4)`$ (tylko 0.5% gorszy niż logarytmiczny)
+
+-   $\hat{\sigma} = `r round(summary_inv_sqrt$sigma, 4)`$ (nieco większy błąd)
+
+3.  Model liniowy (bez transformacji) jest najgorszy:
+
+-   $R^2 = `r round(summary_stezenie$r.squared, 4)`$ (dużo gorzej)
+
+-   $\hat{\sigma} = `r round(summary_stezenie$sigma, 4)`$ (4 razy większy błąd)
+
+### Wizualizacja porównania
+
+```{r, fig.height=6}
+
+dane_porownanie <- dane_stezenie
+dane_porownanie$pred_lin <- predict(model_stezenie)
+dane_porownanie$pred_log <- exp(predict(model_log))
+dane_porownanie$pred_trans <- predict(model_inv_sqrt)
+
+ggplot(dane_porownanie, aes(x = czas)) +
+  geom_point(aes(y = stezenie), size = 2.5, color = "black", alpha = 0.6) +
+  geom_line(aes(y = pred_lin, color = "Y ~ X"), linewidth = 1) +
+  geom_line(aes(y = pred_log, color = "Log(Y) ~ X"), linewidth = 1) +
+  geom_line(aes(y = pred_trans, color = "Y ~ X^(-0.5)"), linewidth = 1) +
+  scale_color_manual(values = c("Y ~ X" = "blue", 
+                                 "Log(Y) ~ X" = "red", 
+                                 "Y ~ X^(-0.5)" = "darkgreen")) +
+  labs(title = "Porównanie trzech modeli regresji",
+       x = "Czas", y = "Stężenie", color = "Model") +
+  theme_minimal() +
+  theme(plot.title = element_text(hjust = 0.5, face = "bold"),
+        legend.position = "bottom")
+
+```
+
+**Wnioski:**
+
+1.  Model liniowy (niebieski):
+
+-   Stałe tempo spadku (linia prosta)
+
+-   Średniuje cały proces
+
+2.  Modele transformowane (czerwony/zielony):
+
+-   Zmienne tempo spadku:
+
+    -   Szybkie na początku (strome)
+
+    -   Wolniejsze w środku (płaskie)
+
+-   Bardzo wolne na końcu (prawie poziome)
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+# Zadania teoretyczne
+
+## Zadanie teoretyczne 1
+
+### a) Wartość krytyczna dla testu t
+
+Dla testu dwustronnego z $\alpha = 0.05$ i $r$ stopniami swobody:
+
+$$t_c = t_{1-\alpha/2, r}$$
+
+```{r}
+
+wartosci_t <- data.frame(
+  r = c(5, 10, 50),
+  t_krytyczne = c(qt(0.975, 5), qt(0.975, 10), qt(0.975, 50))
+)
+
+kable(wartosci_t, format = "latex", booktabs = TRUE, caption = "Wartości krytyczne dla testu t-Studenta",
+      col.names = c("$r$ (stopnie swobody)", "$t_c$"),
+      escape = FALSE, digits = 4, align = "c") %>%
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+### b) Wartość krytyczna dla testu F
+
+Dla testu jednostronnego z $\alpha = 0.05$, 1 stopniem swobody w liczniku i $r$ stopniami w mianowniku:
+
+$$F_c = F_{1-\alpha, 1, r}$$
+
+```{r}
+
+wartosci_F <- data.frame(
+  r = c(5, 10, 50),
+  F_krytyczne = c(qf(0.95, 1, 5), qf(0.95, 1, 10), qf(0.95, 1, 50)) # bo tu juz jednostronny test tam na gorze byl dwustronny w 
+  # kwantylach t
+)
+
+kable(wartosci_F, format = "latex", booktabs = TRUE, caption = "Wartości krytyczne dla testu F",
+      col.names = c("$r$ (stopnie swobody)", "$F_c$"),
+      escape = FALSE, digits = 4, align = "c") %>%
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+### c) Związek między $t_c$ i $F_c$
+
+Sprawdzamy, czy $t_c^2 = F_c$:
+
+```{r}
+
+sprawdzenie <- data.frame(
+  r = c(5, 10, 50),
+  t_kwadrat = wartosci_t$t_krytyczne^2,
+  F_wartość = wartosci_F$F_krytyczne,
+  Różnica = abs(wartosci_t$t_krytyczne^2 - wartosci_F$F_krytyczne)
+)
+
+kable(sprawdzenie, format = "latex", booktabs = TRUE, caption = "Sprawdzenie relacji $t_c^2 = F_c$",
+      col.names = c("$r$", "$t_c^2$", "$F_c$", "Różnica"),
+      escape = FALSE, digits = 6, align = "c") %>%
+  kable_styling(full_width = FALSE, position = "center", latex_options = "HOLD_position")
+
+```
+
+**Wniosek:**
+
+Istotnie, kwadrat wartości krytycznej testu t-Studenta równa się wartości krytycznej testu F, co potwierdza teoretyczny związek między tymi testami.
+
+**Wyjaśnienie:**
+
+Test F jest uogólnieniem testu t - podczas gdy test t służy do testowania pojedynczych parametrów, test F może jednocześnie testować hipotezy dotyczące wielu parametrów. W przypadku testowania jednego parametru oba testy są równoważne.
+
+```{r, echo = FALSE, results = 'asis'}
+cat("\\pagebreak")
+```
+
+## Zadanie teoretyczne 2
+
+Poniżej przedstawiono częściowo wypełnioną tablicę ANOVA:
+
+| Źródło zmienności | df  | SS  |
+|-------------------|-----|-----|
+| Regresja          | 1   | 100 |
+| Error             | 20  | 400 |
+
+### a) Liczba obserwacji
+
+Liczba obserwacji:
+
+$n = df_{total} + 1 = (df_{regresja} + df_{error}) + 1 = (1 + 20) + 1 = 22$
+
+### b) Estymator $\hat{\sigma}$
+
+$\hat{\sigma} = \sqrt{MSE} = \sqrt{\frac{SSE}{df_{error}}} = \sqrt{\frac{400}{20}} = \sqrt{20} \approx 4.472$
+
+### c) Test istotności nachylenia
+
+Testujemy: $H_0: \beta_1 = 0$ vs $H_1: \beta_1 \neq 0$ a Statystyka testowa z $df_1$ = 1 i $df_2$ = 20:
+
+$F = \frac{MSR}{MSE} = \frac{SSR/df_{regresja}}{SSE/df_{error}} = \frac{100/1}{400/20} = \frac{100}{20} = 5$
+
+```{r}
+
+F_stat_teoria <- (100/1)/(400/20)
+p_val_teoria <- 1 - pf(F_stat_teoria, 1, 20)
+F_kryt_teoria <- qf(0.95, 1, 20)
+
+```
+
+Wartość krytyczna: $F_{0.95, 1, 20} = `r round(F_kryt_teoria, 4)`$
+
+p-wartość: $p = `r format.pval(p_val_teoria, digits=4)`$
+
+**Wniosek:** Ponieważ $F = `r F_stat_teoria` > F_{crit} = `r round(F_kryt_teoria, 4)`$ oraz $p = `r format.pval(p_val_teoria, digits=4)` < 0.05$, odrzucamy $H_0$. Nachylenie jest istotnie różne od zera.
+
+### d) Wyjaśniona część zmienności
+
+Współczynnik determinacji:
+
+$R^2 = \frac{SSR}{SST} = \frac{SSR}{SSR + SSE} = \frac{100}{100 + 400} = \frac{100}{500} = 0.2$
+
+Model wyjaśnia 20% zmienności zmiennej objaśnianej.
+
+### e) Współczynnik korelacji próbkowy
+
+$r = \pm\sqrt{R^2} = \pm\sqrt{0.2} \approx \pm 0.447$
+
+Znak zależy od znaku współczynnika nachylenia $\beta_1$. Bez dodatkowych informacji nie możemy określić znaku, ale wartość bezwzględna wynosi $|r| \approx 0.447$.
+
+```{r, echo = FALSE, results = "asis"}
+cat("\\pagebreak")
+```
+
+# Podsumowanie
+
+W niniejszym raporcie przeprowadzono kompleksową analizę trzech zbiorów danych przy użyciu modeli regresji liniowej:
+
+1.  **Analiza GPA**: Wykazano, że IQ jest lepszym predyktorem GPA niż PH (wyższy $R^2$ i niższy błąd).
+
+2.  **Analiza kopiarek**: Pokazano wpływ obserwacji odstających na parametry modelu i diagnostykę residuów.
+
+3.  **Analiza stężenia**: Zastosowano transformacje Box-Cox i porównano różne modele, z czego najlepszy okazał się model $\log(Y) \sim X$.
+
+Wszystkie analizy zostały uzupełnione wykresami diagnostycznymi i testami statystycznymi.
